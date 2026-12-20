@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Insights · Call Doctor{% endblock %}
+{% block head %}
+<style>
+  .stage { display: grid; grid-template-columns: 220px minmax(0, 1fr) minmax(0, 1fr); gap: 22px; }
+  .stage + .stage { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 18px; }
+  .stage h3 { margin: 0; font-size: 17px; }
+  .stage .reach { font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .stage .sum { font-size: 14px; color: #c9cce0; margin-top: 10px; }
+  .sub-h { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin-bottom: 8px; }
+  .rx { display: grid; grid-template-columns: minmax(0, 1fr) 90px 44px; gap: 10px; align-items: center; font-size: 14px; padding: 4px 0; }
+  .rx .l { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rx .poor { color: var(--high); font-size: 12px; margin-left: 6px; }
+  .track { height: 10px; background: var(--panel-2); border-radius: 4px; overflow: hidden; }
+  .track div { height: 100%; background: #34d3a0; border-radius: 4px; }
+  .q { background: var(--panel-2); border-radius: 12px; padding: 9px 12px; margin-bottom: 8px; font-size: 14px; }
+  .q b { font-weight: 600; } .q .n { color: var(--muted); font-size: 12.5px; }
+  .q .tip { color: var(--customer); font-size: 13px; margin-top: 3px; }
+  details.say { margin-top: 10px; font-size: 13.5px; }
+  details.say summary { cursor: pointer; color: var(--accent); list-style: none; }
+  details.say summary::-webkit-details-marker { display: none; }
+  .ut { padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .ut:last-child { border-bottom: 0; }
+  .ut .tr { color: var(--muted); font-size: 12.5px; }
+  @media (max-width: 1100px) { .stage { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
+{% block body %}
+<div class="page-title">
+  <div><h1>Insights</h1>
+    <p>How customers respond at each stage of the call, and what they ask. Updated automatically after every analysed call.</p></div>
+</div>
+{% include "_jobs.html" %}
+{% if not fresh %}<div class="note" style="margin-bottom:14px">New calls since the last update: refreshing in the background. Showing counts for now.</div>
+{% elif stored.note %}<div class="warn" style="margin:0 0 14px">{{ stored.note }}</div>{% endif %}
+
+{% if not tree.calls %}
+<div class="panel empty">No analysed calls with a transcript in this campaign yet.</div>
+{% else %}
+<div class="panel">
+  {% for st in tree.stages %}
+  <div class="stage">
+    <div>
+      <h3>{{ st.name }}</h3>
+      <div class="reach">reached in {{ st.calls_reached }} of {{ st.calls_total }} calls</div>
+      <div class="sum">{{ st.summary }}</div>
+    </div>
+    <div>
+      <div class="sub-h">How customers reacted</div>
+      {% for n in st.reactions[:6] %}
+      <div class="rx">
+        <div class="l" title="{{ n.label }}">{{ n.label }}{% if n.handled_poorly %}<span class="poor">· {{ n.handled_poorly }} handled poorly</span>{% endif %}</div>
+        <div class="track"><div style="width:{{ (n.share * 100)|round }}%" title="{{ n.label }}: {{ n.calls }} of {{ st.calls_reached }} calls that reached {{ st.name }}"></div></div>
+        <div class="muted" style="font-size:13px;text-align:right">{{ (n.share * 100)|round|int }}%</div>
+      </div>
+      {% else %}<div class="muted" style="font-size:14px">No customer turns here yet.</div>{% endfor %}
+      {% if st.reactions %}
+      <details class="say"><summary>Show what customers said ({{ st.reactions|sum(attribute='items', start=[])|length }})</summary>
+        {% for n in st.reactions %}{% for u in n.items %}
+        <div class="ut"><a href="/calls/{{ u.call_id }}?t={{ u.start }}">▶ {{ u.call_id }}</a> · <span class="muted">{{ n.label }}</span><br>“{{ u.text }}”
+          {% if u.translation %}<div class="tr">{{ u.translation }}</div>{% endif %}</div>
+        {% endfor %}{% endfor %}
+      </details>
+      {% endif %}
+    </div>
+    <div>
+      <div class="sub-h">Questions they asked</div>
+      {% for g in st.questions[:3] %}
+      <div class="q"><b>{{ g.question }}</b> <span class="n">· {{ g.calls }} call{{ 's' if g.calls != 1 }}</span>
+        {% if g.variants %}<div class="n">e.g. “{{ g.variants[0] }}”{% if g.variants|length > 1 %} and {{ g.variants|length - 1 }} other way{{ 's' if g.variants|length > 2 }}{% endif %}</div>{% endif %}
+        {% if g.tip %}<div class="tip">Answer: {{ g.tip }}</div>{% endif %}
+      </div>
+      {% else %}<div class="muted" style="font-size:14px">No questions.</div>{% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

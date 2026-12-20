@@ -12,7 +12,7 @@ import anthropic
 
 from . import audio as audio_stage
 from . import llm, reactions as reactions_stage, store
-from .checklist import evaluate, load_checklist, score
+from .checklist import evaluate, load_plan, score
 from .ingest import load_call
 from .models import Flag, JudgeOutput, Report, SuggestOutput
 from .stages import build_plan
@@ -53,13 +53,13 @@ def merge_flags(call, judge_out, metrics) -> list[Flag]:
 def analyze_folder(folder: str | Path, agent_prompt: str | None = None, log=print) -> Report:
     folder = Path(folder).resolve()
     call = load_call(folder)
-    log(f"[{call.call_id}] {len(call.turns)} turns, type {call.call_type}")
+    log(f"[{call.call_id}] {len(call.turns)} turns, campaign {call.campaign}")
 
     metrics = audio_stage.analyze(call, folder)
     log(f"[{call.call_id}] audio ({metrics.source}): {len(metrics.events)} events, "
         f"agent talk {metrics.talk_ratio_agent:.0%}, p90 reply {metrics.p90_agent_delay}s")
 
-    cl = load_checklist(call.call_type)
+    cl = load_plan(call.campaign)
     warnings: list[str] = []
     has_text = any(t.text.strip() for t in call.turns)
     log(f"[{call.call_id}] judging with {llm.MODEL} ...")
@@ -87,7 +87,7 @@ def analyze_folder(folder: str | Path, agent_prompt: str | None = None, log=prin
     if not warnings:
         log(f"[{call.call_id}] writing fix suggestions ...")
         try:
-            sug = llm.suggest(call, [f for f in flags if f.evidence_ok], checks, agent_prompt)
+            sug = llm.suggest(call, [f for f in flags if f.evidence_ok], checks, agent_prompt, goal=cl.goal)
         except anthropic.APIError as e:
             warnings.append(f"Fix suggestions unavailable: {getattr(e, 'message', e)}")
 
@@ -99,7 +99,7 @@ def analyze_folder(folder: str | Path, agent_prompt: str | None = None, log=prin
     reactions = reactions_stage.classify(call, cl, plan, j, flags)
 
     report = Report(
-        call_id=call.call_id, call_type=call.call_type, score=score(checks),
+        call_id=call.call_id, campaign=call.campaign, score=score(checks),
         summary=j.summary, checks=checks, flags=flags, suggestions=sug.suggestions,
         turns=call.turns,
         translations={r.turn_id: r.translation for r in j.turns},

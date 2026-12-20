@@ -33,17 +33,10 @@ from .checklist import Checklist
 from .models import AudioMetrics, Call, CheckResult, Flag, JudgeOutput, SuggestOutput
 
 MODEL = "claude-opus-5-5"
-JUDGE_PROMPT_VERSION = "judge-v3"   # v2: call-plan stages, not-applicable checks; v3: customer reactions
+JUDGE_PROMPT_VERSION = "judge-v4"   # v2: call-plan stages, not-applicable checks; v3: customer reactions; v4: campaign goal from the plan
 SUGGEST_PROMPT_VERSION = "suggest-v1"
 CACHE_DIR = Path(__file__).resolve().parent.parent / "data" / "llm_cache"
 
-CALL_GOALS = {
-    "first_call": "Introduce Jeffi Stores and offer to build a free website for their shop. "
-                  "Goal: a clear yes or no.",
-    "follow_up": "The website is ready and a review link was sent on WhatsApp. Take change "
-                 "requests live. Goal: they're happy and agree to a free trial.",
-    "conversion": "Move them to a paid plan, and later to listing their products on Jeffi Stores.",
-}
 
 JUDGE_SYSTEM = """\
 You review phone calls made by an AI voice agent for Jeffi Stores (jeffistores.in), \
@@ -153,6 +146,14 @@ def _cached_parse(kind: str, system: str, user: str, schema, effort: str):
     return out
 
 
+def why_unavailable(e: Exception) -> str:
+    """A short, plain reason Claude couldn't be used, for notes on the pages."""
+    msg = str(getattr(e, "message", e))
+    if "credit balance" in msg:
+        return "the Anthropic account has no API credits"
+    return msg if len(msg) < 160 else msg[:157] + "..."
+
+
 def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^\w\s']", " ", s.lower())).strip()
 
@@ -205,7 +206,7 @@ def judge(call: Call, audio: AudioMetrics, checklist: Checklist) -> JudgeOutput:
            if s.reactions else "")
         for i, s in enumerate(checklist.stages, 1))
     user = (
-        f"Call type: {call.call_type}. Goal of this call: {CALL_GOALS[call.call_type]}\n"
+        f"Campaign: {checklist.name or call.campaign}. Goal of this call: {checklist.goal}\n"
         f"Duration {audio.duration:.0f}s; agent talk share {audio.talk_ratio_agent:.0%}.\n\n"
         f"CALL PLAN (stages in the intended order)\n{plan or '(none)'}\n\n"
         f"TRANSCRIPT\n{render_transcript(call, audio)}\n\n"
@@ -215,7 +216,7 @@ def judge(call: Call, audio: AudioMetrics, checklist: Checklist) -> JudgeOutput:
 
 
 def suggest(call: Call, flags: list[Flag], checks: list[CheckResult],
-            agent_prompt: str | None = None) -> SuggestOutput:
+            agent_prompt: str | None = None, goal: str = "") -> SuggestOutput:
     if not flags and all(c.passed is not False for c in checks):
         return SuggestOutput(suggestions=[])
     flag_lines = "\n".join(
@@ -225,7 +226,7 @@ def suggest(call: Call, flags: list[Flag], checks: list[CheckResult],
     failed = "\n".join(f"- {c.check_id}: {c.description} - {c.reason}" for c in checks if c.passed is False)
     transcript = "\n".join(f"[{t.id}] {t.speaker.upper()}: {t.text}" for t in call.turns)
     user = (
-        f"Call type: {call.call_type}. Goal: {CALL_GOALS[call.call_type]}\n\n"
+        f"Campaign: {call.campaign}. Goal: {goal}\n\n"
         f"TRANSCRIPT\n{transcript}\n\nFLAGS\n{flag_lines or '(none)'}\n\n"
         f"FAILED CHECKS\n{failed or '(none)'}\n\n"
         + (f"THE AGENT'S CURRENT PROMPT/SCRIPT (quote the exact lines to change)\n{agent_prompt}\n"

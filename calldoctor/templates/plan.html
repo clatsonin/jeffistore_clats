@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Call plan · {{ campaign.name }} · Call Doctor{% endblock %}
+{% block head %}
+<style>
+  .plan { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+  .st { background: var(--panel-2); border-radius: 14px; padding: 14px 16px; }
+  .st h3 { margin: 0; font-size: 16px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .st .n { width: 22px; height: 22px; border-radius: 50%; background: var(--grad); color: #fff; font-size: 12px; display: grid; place-items: center; }
+  .st .goal { color: #c9cce0; font-size: 14px; margin-top: 6px; }
+  .st ul { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
+  .sub { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-top: 12px; }
+  .kw { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .kw span { font-size: 12px; background: var(--panel-3); border-radius: 6px; padding: 0 7px; color: var(--muted); }
+  .opt { font-size: 11px; font-weight: 600; padding: 0 7px; border-radius: 999px; background: var(--panel-3); color: var(--muted); }
+  .oc { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 999px; }
+  .oc.positive { background: var(--pass-bg); color: var(--pass); } .oc.negative { background: var(--high-bg); color: var(--high); }
+  .oc.neutral { background: var(--medium-bg); color: var(--medium); }
+  textarea.md { width: 100%; min-height: 420px; background: var(--panel-2); color: var(--ink); border: 1px solid var(--line-2); border-radius: 12px; padding: 14px; font: 13.5px/1.55 ui-monospace, Consolas, monospace; resize: vertical; }
+  textarea.md:focus { outline: none; border-color: var(--accent); }
+  .qs li { margin-bottom: 6px; }
+  .srcpill { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--accent-bg); color: var(--accent); }
+</style>
+{% endblock %}
+{% block body %}
+<div class="page-title" style="flex-wrap:wrap">
+  <div><h1>Call plan · {{ campaign.name }}</h1>
+    <p>Made from this campaign's <code>instruction.md</code>. Every call in the campaign is scored against it.</p></div>
+  <a class="btn" href="/campaigns/new" style="margin-left:auto">+ New campaign</a>
+</div>
+
+{% if msg == 'ai' %}<div class="note" style="margin-bottom:14px">Claude made a new plan from instruction.md. Re-analyse calls to score them against it.</div>
+{% elif msg == 'outline' %}<div class="warn" style="margin:0 0 14px">Claude is unavailable, so the plan was read from the outline of instruction.md (numbered call flow, objections, rules). Regenerate when Claude is available for a fuller plan.</div>
+{% elif msg == 'saved' %}<div class="note" style="margin-bottom:14px">instruction.md saved. The plan still follows the old version until you regenerate it.</div>
+{% elif msg %}<div class="warn" style="margin:0 0 14px">{{ msg }}</div>{% endif %}
+
+{% if campaign.stale %}
+<div class="panel" style="display:flex;align-items:center;gap:14px;border-color:rgba(253,176,34,.4)">
+  <div><h2 style="margin:0">instruction.md changed since this plan was made</h2>
+    <span class="muted" style="font-size:14px">Regenerate the plan so calls are scored against the new instruction.</span></div>
+  <form method="post" action="/plan/regenerate" style="margin-left:auto"><button class="btn primary">Regenerate plan</button></form>
+</div>
+{% endif %}
+
+{% if plan.questions %}
+<div class="panel">
+  <h2>Worth discussing before you trust the scores</h2>
+  <ul class="qs" style="margin:0;padding-left:20px">{% for q in plan.questions %}<li>{{ q }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+<div class="panel">
+  <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap"><h2 style="margin:0">The plan</h2>
+    <span class="srcpill">{{ {'ai': 'made by Claude', 'outline': 'read from the outline', 'manual': 'written by hand'}.get(plan.source, plan.source) }}</span>
+    <span class="muted" style="font-size:13px">plan.yaml · {{ plan.fingerprint }}</span></div>
+  <p class="muted" style="margin:6px 0 14px"><b style="color:var(--ink)">Goal:</b> {{ plan.goal }}</p>
+  <div class="plan">
+    {% for s in plan.stages %}
+    <div class="st">
+      <h3><span class="n">{{ loop.index }}</span>{{ s.name }}
+        {% if not s.required %}<span class="opt">only if needed</span>{% endif %}
+        {% if not s.ordered %}<span class="opt">any time</span>{% endif %}</h3>
+      <div class="goal">{{ s.goal }}</div>
+      {% set checks = plan.checks|selectattr('stage', 'equalto', s.id)|list %}
+      {% if checks %}<div class="sub">Checks</div><ul>{% for c in checks %}<li>{{ c.description }} <span class="muted">· {{ c.weight|int }} pts</span></li>{% endfor %}</ul>{% endif %}
+      {% if s.reactions %}<div class="sub">Customer reactions we track</div><ul>{% for r in s.reactions %}<li>{{ r.label }}{% if r.outcome %} <span class="oc {{ r.outcome }}">{{ {'positive': 'goal reached', 'negative': 'no', 'neutral': 'undecided'}[r.outcome] }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+      {% if s.keywords %}<div class="sub">Fallback keywords</div><div class="kw">{% for k in s.keywords %}<span>{{ k }}</span>{% endfor %}</div>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% set overall = plan.checks|selectattr('stage', 'equalto', 'overall')|list %}
+  {% if overall %}
+  <div class="sub" style="margin-top:16px">Whole call</div>
+  <ul style="font-size:14px;margin:6px 0 0;padding-left:18px">{% for c in overall %}<li>{{ c.description }} <span class="muted">· {{ c.weight|int }} pts · {{ 'AI judge' if c.kind == 'llm' else 'measured' }}</span></li>{% endfor %}</ul>
+  {% endif %}
+</div>
+
+<div class="panel" id="instruction">
+  <div style="display:flex;align-items:baseline;gap:10px"><h2 style="margin:0">instruction.md</h2>
+    <span class="muted" style="font-size:13px">{{ folder }}</span></div>
+  <p class="muted" style="margin:6px 0 12px;font-size:14px">What the agent is told to do in this campaign. Claude reads it to make the plan; without Claude, the numbered <b>Call flow</b>, the <b>Objections</b> list and the <b>Rules</b> list are read directly. Call Doctor never sends this to the agent.</p>
+  <form method="post" action="/plan/instruction">
+    <textarea class="md" name="text" spellcheck="false">{{ instruction }}</textarea>
+    <div style="display:flex;gap:10px;margin-top:10px">
+      <button class="btn primary" name="action" value="regenerate">Save and regenerate plan</button>
+      <button class="btn" name="action" value="save">Save only</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

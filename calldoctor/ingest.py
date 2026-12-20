@@ -19,7 +19,7 @@ import json
 import re
 from pathlib import Path
 
-from .models import AudioRef, Call, Turn
+from .models import DEFAULT_CAMPAIGN, LEGACY_CAMPAIGNS, AudioRef, Call, Turn
 
 AUDIO_NAMES = ("call.wav", "call.mp3", "call.flac", "call.ogg")
 _LINE = re.compile(
@@ -94,6 +94,11 @@ def validate(call: Call) -> Call:
     return call
 
 
+def _campaign(meta: dict) -> str:
+    c = meta.get("campaign") or meta.get("call_type") or DEFAULT_CAMPAIGN
+    return LEGACY_CAMPAIGNS.get(c, c)
+
+
 def load_call(folder: str | Path) -> Call:
     folder = Path(folder)
     if (folder / "call.json").exists():
@@ -104,7 +109,7 @@ def load_call(folder: str | Path) -> Call:
             meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
         call = Call(
             call_id=meta.get("call_id", folder.name),
-            call_type=meta.get("call_type", "first_call"),
+            campaign=_campaign(meta),
             turns=parse_text_transcript((folder / "transcript.txt").read_text(encoding="utf-8")),
         )
     elif audio := next((folder / n for n in AUDIO_NAMES if (folder / n).exists()), None):
@@ -112,7 +117,7 @@ def load_call(folder: str | Path) -> Call:
         if (folder / "meta.json").exists():
             meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
         call = Call(call_id=meta.get("call_id", folder.name),
-                    call_type=meta.get("call_type", "first_call"),
+                    campaign=_campaign(meta),
                     audio=AudioRef(file=audio.name), turns=turns_from_audio(audio))
     else:
         raise FileNotFoundError(f"{folder}: no call.json, transcript.txt or call audio")

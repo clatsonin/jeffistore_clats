@@ -25,7 +25,7 @@
     <div class="empty">{% if q %}Nothing matches “{{ q }}”.{% else %}No calls analysed yet. <a href="/upload">Upload a recording</a> or run <code>calldoctor analyze &lt;folder&gt;</code>.{% endif %}</div>
   {% else %}
   <table>
-    <thead><tr><th>Call</th><th>Type</th><th>Score</th><th>Stages</th><th>Flags</th><th>Length</th><th>Analysed</th><th></th></tr></thead>
+    <thead><tr><th>Call</th><th>Outcome</th><th>Score</th><th>Stages</th><th>Flags</th><th>Length</th><th>Analysed</th><th></th></tr></thead>
     <tbody>
     {% for row in rows %}{% set r = row.r %}
     {% set cls = 's-good' if r.score >= 75 else ('s-mid' if r.score >= 50 else 's-bad') %}
@@ -34,7 +34,7 @@
       <td><a href="/calls/{{ r.call_id }}">{{ r.call_id }}</a>
         {% if r.warnings %}<span class="pill sev-medium" title="{{ r.warnings|join(' ') }}">partial</span>{% endif %}
         {% if row.hit %}<div class="hit">{{ row.hit|truncate(110) }}</div>{% endif %}</td>
-      <td class="muted">{{ r.call_type.replace('_', ' ') }}</td>
+      <td>{% set oc = {'positive': ('Goal reached', 'var(--pass)'), 'neutral': ('Undecided', 'var(--medium)'), 'negative': ('Said no', 'var(--high)'), 'none': ('No clear outcome', 'var(--faint)')}[row.outcome] %}<span style="color:{{ oc[1] }};font-size:13.5px;font-weight:600">{{ oc[0] }}</span></td>
       <td><span class="score {{ cls }}">{{ r.score|round|int }}</span><span class="bar"><i style="width:{{ r.score }}%;background:{{ color }}"></i></span></td>
       <td>{% if r.plan %}<div class="flowmini">{% for s in r.plan.stages %}<span class="fm {{ s.status }}" title="{{ s.name }}: {{ s.status.replace('_', ' ') }}"></span>{% endfor %}</div>{% else %}<span class="muted">–</span>{% endif %}</td>
       <td>{{ r.flags|length }}</td>

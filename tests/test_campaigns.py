@@ -1,0 +1,136 @@
+"""Campaigns: instruction.md -> call plan, switching campaigns, KPIs, background insights."""
+import shutil
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from calldoctor import campaigns, checklist, insights, jobs, llm, pipeline, reactions, store, web
+from calldoctor.models import JudgeOutput, SuggestOutput
+
+ROOT = Path(__file__).resolve().parent.parent
+CALLS = ROOT / "fixtures" / "calls"
+
+FOLLOW_UP = """# Follow-up: website review
+Goal: The website is ready. Take change requests and get agreement to a free trial.
+Brand: Jeffi Stores
+
+## Call flow
+1. **Intro**: Greet, say you're calling from Jeffi Stores about their website. (keywords: vanakkam, jeffi, website)
+2. **Review**: Ask if they saw the link on WhatsApp and what they'd change. (keywords: link, whatsapp, maathanum)
+3. **Close**: Agree the changes and a free trial start date. (keywords: trial, start, nandri)
+
+## Objections
+- Didn't see the link: offer to resend it now. (keywords: paakala, link varala)
+
+## Rules
+- Say "Jeffi Stores" in the first 10 seconds.
+- Read back every change request before ending.
+"""
+
+
+def _no_claude(*a, **k):
+    raise RuntimeError("credit balance is too low")
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    camp = tmp_path / "campaigns"
+    shutil.copytree(ROOT / "campaigns", camp)
+    for mod in (checklist, campaigns):
+        monkeypatch.setattr(mod, "CAMPAIGNS_DIR", camp)
+    monkeypatch.setattr(pipeline, "REPORTS_DIR", tmp_path / "reports")
+    monkeypatch.setattr(store, "DB_PATH", tmp_path / "db.sqlite")
+    monkeypatch.setattr(insights, "INSIGHTS_DIR", tmp_path / "insights")
+    monkeypatch.setattr(insights, "AUTO", False)
+    monkeypatch.setattr(llm, "judge", lambda *a: JudgeOutput(turns=[], flags=[], checks=[], summary="s"))
+    monkeypatch.setattr(llm, "suggest", lambda *a, **k: SuggestOutput(suggestions=[]))
+    monkeypatch.setattr(llm, "_cached_parse", _no_claude)
+    monkeypatch.setattr(reactions, "_add_llm_insights", lambda tree, cl: None)
+    for cid in ["fc_good", "fc_bad", "fc_mixed"]:
+        pipeline.analyze_folder(CALLS / cid, log=lambda *_: None)
+    return TestClient(web.app)
+
+
+def test_old_call_types_become_the_website_campaign(client):
+    assert {r.campaign for r in web.all_reports()} == {"website_proposal"}   # fixtures still say call_type
+
+
+def test_outline_plan_without_claude(client):
+    r = client.post("/campaigns", data={"name": "Follow-up", "text": FOLLOW_UP}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/plan?msg=outline"
+    cid = r.cookies.get("campaign")
+    plan = checklist.load_plan(cid)
+    assert plan.source == "outline" and plan.name == "Follow-up: website review"
+    assert [s.id for s in plan.stages] == ["intro", "review", "close", "objections"]
+    assert plan.stages[-1].required is False and plan.stages[-1].reactions[0].label == "Didn't see the link"
+    ids = {c.id for c in plan.checks}
+    assert {"intro_10s", "reply_latency", "review_done", "handles_objections", "read_back_every_change"} <= ids
+    assert next(c for c in plan.checks if c.id == "intro_10s").params["must_mention"] == ["jeffi"]
+    page = client.get("/plan", cookies={"campaign": cid}).text
+    assert "read from the outline" in page and "Follow-up: website review" in page
+
+
+def test_claude_plan_and_stale_detection(client, monkeypatch):
+    draft = campaigns.PlanDraft(
+        name="Follow-up", goal="Free trial agreed.", intro_seconds=10, brand_words=["Jeffi"],
+        questions=["What if they want changes we can't make?"],
+        stages=[campaigns.DraftStage(id="intro", name="Intro", goal="g", required=True, ordered=True, keywords=["vanakkam"],
+                                     reactions=[]),
+                campaigns.DraftStage(id="close", name="Close", goal="g", required=True, ordered=True, keywords=["trial"],
+                                     reactions=[campaigns.DraftReaction(id="agrees", label="Agrees", keywords=["sari"],
+                                                                        outcome="positive")])],
+        checks=[campaigns.DraftCheck(id="reads_back", stage="close", description="Reads back changes", guidance="g", weight=15),
+                campaigns.DraftCheck(id="reply_latency", stage="overall", description="dup of a rule", guidance="g", weight=5)])
+    monkeypatch.setattr(llm, "_cached_parse", lambda *a, **k: draft)
+    r = client.post("/campaigns", data={"name": "Follow-up", "text": FOLLOW_UP}, follow_redirects=False)
+    cid = r.cookies.get("campaign")
+    plan = checklist.load_plan(cid)
+    assert plan.source == "ai" and plan.questions and plan.stages[1].reactions[0].outcome == "positive"
+    assert sum(c.id == "reply_latency" for c in plan.checks) == 1          # Claude can't redefine measured rules
+    assert not campaigns.get(cid).stale
+    client.post("/plan/instruction", data={"text": FOLLOW_UP + "\n- New rule.\n", "action": "save"},
+                cookies={"campaign": cid})
+    assert campaigns.get(cid).stale
+    assert "changed since this plan was made" in client.get("/plan", cookies={"campaign": cid}).text
+    client.post("/plan/regenerate", cookies={"campaign": cid})
+    assert not campaigns.get(cid).stale and checklist.load_plan(cid).version == 2
+
+
+def test_pages_follow_the_selected_campaign(client):
+    cid = client.post("/campaigns", data={"name": "Follow-up", "text": FOLLOW_UP},
+                      follow_redirects=False).cookies.get("campaign")
+    r = client.post("/campaign", data={"campaign": cid}, headers={"referer": "http://testserver/calls/fc_bad"},
+                    follow_redirects=False)
+    assert r.headers["location"] == "/calls" and r.cookies.get("campaign") == cid
+    client.cookies.clear(); client.cookies.set("campaign", cid)
+    assert "fc_bad" not in client.get("/calls").text                       # other campaign's calls
+    assert "No calls in this campaign yet" in client.get("/").text
+    client.cookies.clear(); client.cookies.set("campaign", "website_proposal")
+    assert "/calls/fc_bad" in client.get("/calls").text
+    assert client.post("/campaign", data={"campaign": "nope"}).status_code == 404
+
+
+def test_kpis(client):
+    plan = checklist.load_plan("website_proposal")
+    k = insights.kpis(web.all_reports("website_proposal"), plan)
+    assert k.calls == 3 and k.outcomes.get("positive") == 1                 # fc_good: "pannunga" -> agrees
+    assert insights.outcome_of(next(r for r in web.all_reports() if r.call_id == "fc_good"), plan) == "positive"
+    funnel = {s.stage_id: s for s in k.funnel}
+    assert funnel["intro"].missed == 1 and funnel["pricing"].reached >= 2
+    html = client.get("/").text
+    assert "Reached the goal" in html and "Where calls go wrong" in html and "Score per call" in html
+
+
+def test_new_calls_refresh_insights_in_the_background(client, monkeypatch):
+    monkeypatch.setattr(insights, "AUTO", True)
+    jobs.submit("fc_bad", CALLS / "fc_bad")
+    end = time.time() + 60
+    while any(j.status in ("queued", "running") for j in jobs.JOBS.values()):
+        assert time.time() < end
+        time.sleep(0.2)
+    assert any(j.kind == "insights" and j.status == "done" for j in jobs.JOBS.values())
+    stored, fresh = insights.load("website_proposal", web.all_reports("website_proposal"),
+                                  checklist.load_plan("website_proposal"))
+    assert fresh and store.list_issues("website_proposal")                 # problems became issues on their own

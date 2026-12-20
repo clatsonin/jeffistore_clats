@@ -15,13 +15,14 @@ from pydantic import BaseModel
 
 from .models import AudioMetrics, Call, CheckResult, CheckVerdict
 
-CHECKLIST_DIR = Path(__file__).resolve().parent.parent / "checklists"
+CAMPAIGNS_DIR = Path(__file__).resolve().parent.parent / "campaigns"
 
 
 class ReactionDef(BaseModel):
     id: str
     label: str
     keywords: list[str] = []
+    outcome: Optional[Literal["positive", "negative", "neutral"]] = None   # set on closing reactions: feeds the KPIs
 
 
 class StageDef(BaseModel):
@@ -45,8 +46,14 @@ class CheckDef(BaseModel):
 
 
 class Checklist(BaseModel):
+    """The call plan of one campaign: stages, checks, reaction types (campaigns/<id>/plan.yaml)."""
     version: int
-    call_type: str
+    campaign: str
+    name: str = ""
+    goal: str = ""
+    source: str = "manual"          # manual | ai | outline: how the plan was made from instruction.md
+    instruction_hash: str = ""      # hash of the instruction.md this plan matches
+    questions: list[str] = []       # open questions about instruction.md, to discuss
     stages: list[StageDef] = []
     checks: list[CheckDef]
     fingerprint: str = ""        # hash of the file, recorded with every report
@@ -59,12 +66,19 @@ class Checklist(BaseModel):
         return next((s for s in self.stages if s.id == stage_id), None)
 
 
-def load_checklist(call_type: str) -> Checklist:
-    path = CHECKLIST_DIR / f"{call_type}.yaml"
+def load_plan(campaign: str) -> Checklist:
+    from .models import LEGACY_CAMPAIGNS
+
+    campaign = LEGACY_CAMPAIGNS.get(campaign, campaign)
+    path = CAMPAIGNS_DIR / campaign / "plan.yaml"
     if not path.exists():
-        raise FileNotFoundError(f"No checklist for call type '{call_type}' ({path})")
+        raise FileNotFoundError(f"Campaign '{campaign}' has no call plan yet ({path})")
     raw = path.read_text(encoding="utf-8")
-    cl = Checklist.model_validate(yaml.safe_load(raw))
+    return validate_plan(Checklist.model_validate(yaml.safe_load(raw)), raw, path.name)
+
+
+def validate_plan(cl: Checklist, raw: str, name: str = "plan.yaml") -> Checklist:
+    path = Path(name)
     cl.fingerprint = f"v{cl.version}-{hashlib.sha1(raw.encode()).hexdigest()[:8]}"
     unknown = [c.id for c in cl.checks if c.kind == "rule" and c.id not in RULES]
     if unknown:

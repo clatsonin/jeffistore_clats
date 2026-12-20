@@ -57,25 +57,9 @@
   </form>
 </div>
 
-{% if ai_error %}<div class="err">{{ ai_error }}</div>{% endif %}
-
-{% if ai %}
-<div class="panel">
-  <h2>Claude's issue list <span class="muted" style="font-weight:500;font-size:14px">· {{ ai.issues|length }} issues, grouped by root cause</span></h2>
-  {% for a in ai.issues %}
-  <div class="ai-card">
-    <div style="display:flex;gap:10px;align-items:center">
-      <span class="pill sev-{{ a.severity }}">{{ a.severity }}</span><b>{{ a.title }}</b>
-      <form method="post" action="/issues/ai/accept" style="margin:0 0 0 auto"><input type="hidden" name="payload" value="{{ a.model_dump_json() }}"><button class="btn small primary">Track</button></form>
-    </div>
-    <div style="margin-top:6px;font-size:14px">{{ a.description }}</div>
-    <div style="margin-top:6px;font-size:14px"><b>Fix:</b> {{ a.fix }}</div>
-    <ul>{% for t in a.tasks %}<li>{{ t }}</li>{% endfor %}</ul>
-    <div style="margin-top:6px">{% for s in a.signatures %}<span class="sig">{{ describe(s) }}</span>{% endfor %}</div>
-  </div>
-  {% endfor %}
-</div>
-{% endif %}
+{% include "_jobs.html" %}
+{% if refreshing %}<div class="note" style="margin-bottom:14px">New calls came in: Call Doctor is checking them for new problems in the background.</div>
+{% elif note %}<div class="warn" style="margin:0 0 14px">{{ note }}</div>{% endif %}
 
 <div class="board">
   {% for key, label, items in columns %}
@@ -92,7 +76,7 @@
       {{ im.steps(i) }}
     </a>
     {% else %}
-    <div class="none">{{ 'Nothing here' if key != 'open' else 'No open issues. Track one below.' }}</div>
+    <div class="none">{{ 'Nothing here' if key != 'open' else 'No open issues.' }}</div>
     {% endfor %}
   </div>
   {% endfor %}
@@ -102,10 +86,9 @@
 <div class="panel" style="margin-top:18px">
   <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
     <div><h2 style="margin:0">Problems found in your calls</h2>
-      <p class="muted" style="margin:2px 0 0;font-size:14px">Call Doctor scans every analysed call. These aren't tracked yet.</p></div>
+      <p class="muted" style="margin:2px 0 0;font-size:14px">After every analysed call, Call Doctor turns new problems into issues automatically (Claude groups them by root cause). These ones aren't on the board yet.</p></div>
     {% if candidates %}
     <div class="head-actions">
-      <form method="post" action="/issues/ai" style="margin:0"><button class="btn" title="Claude merges these by root cause and writes a fix and steps for each">✦ Group with AI</button></form>
       <form method="post" action="/issues/track-all" style="margin:0"><button class="btn">Track all {{ candidates|length }}</button></form>
     </div>
     {% endif %}

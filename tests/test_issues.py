@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from calldoctor import issues, llm, pipeline, reactions, store, web
+from calldoctor import insights, issues, llm, pipeline, reactions, store, web
+from calldoctor.checklist import load_plan
 from calldoctor.models import JudgeOutput, SuggestOutput
 
 CALLS = Path(__file__).resolve().parent.parent / "fixtures" / "calls"
@@ -19,6 +20,8 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(llm, "judge", lambda *a: JudgeOutput(turns=[], flags=[], checks=[], summary="s"))
     monkeypatch.setattr(llm, "suggest", lambda *a, **k: SuggestOutput(suggestions=[]))
     monkeypatch.setattr(reactions, "_add_llm_insights", lambda tree, cl: None)
+    monkeypatch.setattr(insights, "AUTO", False)
+    monkeypatch.setattr(insights, "INSIGHTS_DIR", tmp_path / "insights")
     for cid in ["fc_good", "fc_bad", "fc_mixed"]:
         pipeline.analyze_folder(CALLS / cid, log=lambda *_: None)
     return TestClient(web.app)
@@ -49,7 +52,7 @@ def test_detection_rules(client):
 
 def test_candidates_skip_tracked_and_rank(client):
     reps = web.all_reports()
-    names = web._names()
+    names = web._names(load_plan("website_proposal"))
     cands = issues.find_candidates(reps, names, set())
     sigs = [c.signature for c in cands]
     assert "missed:intro" in sigs and "check:reply_latency" not in sigs       # duplicates of flags dropped
@@ -72,19 +75,19 @@ def test_track_then_verify_fix(client, monkeypatch):
     client.post(f"/issues/{iid}/tasks", data={"action": "add", "text": "Update prompt"})
     client.post(f"/issues/{iid}/tasks", data={"action": "toggle", "index": 0})
     client.post(f"/issues/{iid}/update", data={"status": "fix_shipped", "verify_calls": 1})
-    v = web._issue_views(web.all_reports())[0]
+    v = web._issue_views(web.all_reports(), "website_proposal")[0]
     assert v.step == 2 and v.verification == "waiting" and v.tasks[0]["done"]
 
     # a NEW clean call after the fix -> verified; re-analysing old calls doesn't count
     pipeline.analyze_folder(CALLS / "fc_bad", log=lambda *_: None)
-    assert web._issue_views(web.all_reports())[0].verification == "waiting"
+    assert web._issue_views(web.all_reports(), "website_proposal")[0].verification == "waiting"
     pipeline.analyze_folder(_copy_call("fc_good", "after_fix_1"), log=lambda *_: None)
-    v = web._issue_views(web.all_reports())[0]
+    v = web._issue_views(web.all_reports(), "website_proposal")[0]
     assert v.verification == "verified" and v.step == 3
 
     # a NEW bad call -> the problem is back
     pipeline.analyze_folder(_copy_call("fc_bad", "after_fix_2"), log=lambda *_: None)
-    v = web._issue_views(web.all_reports())[0]
+    v = web._issue_views(web.all_reports(), "website_proposal")[0]
     assert v.verification == "back" and v.recurring_after == ["after_fix_2"]
     assert "Still happening" in client.get(f"/issues/{iid}").text
 
@@ -107,28 +110,40 @@ def test_manual_issue_and_home(client):
     assert store.get_issue(iid) is None
 
 
-def test_track_all_and_ai_unavailable(client, monkeypatch):
-    def no_credits(*a, **k):
-        raise RuntimeError("credit balance is too low")
-    monkeypatch.setattr(llm, "_cached_parse", no_credits)
-    html = client.post("/issues/ai").text
-    assert "Claude is unavailable" in html
-    n = len(issues.find_candidates(web.all_reports(), web._names(), set()))
+def test_track_all(client):
+    n = len(issues.find_candidates(web.all_reports(), web._names(load_plan("website_proposal")), set()))
     client.post("/issues/track-all")
-    assert len(store.list_issues()) == n
+    assert len(store.list_issues("website_proposal")) == n
     assert "Nothing new" in client.get("/issues").text
 
 
-def test_ai_grouping_drops_made_up_signatures(client, monkeypatch):
+def test_auto_issues_grouped_by_claude(client, monkeypatch):
     out = issues.AIIssues(issues=[
         issues.AIIssue(title="Skips the intro and discovery", description="d", severity="high",
                        signatures=["missed:intro", "missed:discovery", "made:up"], fix="f", tasks=["a"]),
         issues.AIIssue(title="Nothing real", description="d", severity="low", signatures=["nope:x"], fix="f", tasks=[])])
     monkeypatch.setattr(llm, "_cached_parse", lambda *a, **k: out)
-    html = client.post("/issues/ai").text
-    assert "Skips the intro and discovery" in html and "Nothing real" not in html
-    payload = re.search(r'name="payload" value="([^"]+)"', html).group(1).replace("&#34;", '"').replace("&quot;", '"')
-    r = client.post("/issues/ai/accept", data={"payload": payload}, follow_redirects=False)
-    row = store.get_issue(int(r.headers["location"].rsplit("/", 1)[1]))
-    assert json.loads(row["signatures"]) == ["missed:intro", "missed:discovery"] and row["source"] == "ai"
-    assert json.loads(row["tasks"]) == [{"text": "a", "done": False}]
+    insights.refresh("website_proposal", log=lambda *_: None)
+    rows = store.list_issues("website_proposal")
+    assert [r["title"] for r in rows] == ["Skips the intro and discovery"]      # made-up rules dropped
+    assert json.loads(rows[0]["signatures"]) == ["missed:intro", "missed:discovery"] and rows[0]["source"] == "ai"
+    assert json.loads(rows[0]["tasks"]) == [{"text": "a", "done": False}]
+
+
+def test_auto_issues_by_stage_without_claude(client, monkeypatch):
+    def no_credits(*a, **k):
+        raise RuntimeError("credit balance is too low")
+    monkeypatch.setattr(llm, "_cached_parse", no_credits)
+    stored = insights.refresh("website_proposal", log=lambda *_: None)
+    assert "grouped by stage" in stored.note
+    rows = store.list_issues("website_proposal")
+    stages = [r["stage"] for r in rows]
+    assert len(stages) == len(set(stages))                    # one issue per stage
+    tracked = {s for r in rows for s in json.loads(r["signatures"])}
+    assert not issues.find_candidates(web.all_reports(), web._names(load_plan("website_proposal")), tracked)
+    # a second refresh finds nothing new; deleting an issue keeps it from coming back
+    insights.refresh("website_proposal", log=lambda *_: None)
+    assert len(store.list_issues("website_proposal")) == len(rows)
+    client.post(f"/issues/{rows[0]['id']}/delete")
+    insights.refresh("website_proposal", log=lambda *_: None)
+    assert len(store.list_issues("website_proposal")) == len(rows) - 1

@@ -1,4 +1,7 @@
-# Checklist for FIRST CALLS: introduce Jeffi, offer a free website, get a clear yes or no.
+# Call plan for the WEBSITE PROPOSAL campaign (see instruction.md next to this file).
+#
+# This plan is what every call is scored against. It can be generated from
+# instruction.md (Call plan page -> Regenerate) or edited by hand.
 #
 # Edit freely. Bump `version` whenever you change a stage or check, so reports
 # made with the old checklist aren't compared as if they were the same.
@@ -14,8 +17,13 @@
 #   kind: rule -> computed by code (calldoctor/checklist.py, RULES); tune via `params`
 #   kind: llm  -> judged by Claude; `guidance` is pasted into its prompt word for word
 #   weight     -> how much the check counts toward the 0-100 score
-version: 3
-call_type: first_call
+version: 4
+campaign: website_proposal
+name: Website proposal
+goal: Introduce Jeffi Stores and offer to build a free website for their shop. Get a clear yes or no.
+source: manual          # manual | ai | outline: how this plan was made
+instruction_hash: "a5c533003a01"    # hash of the instruction.md it matches (set when generated/accepted)
+questions: []           # open questions about instruction.md, to discuss before relying on the plan
 
 # REACTIONS (per stage): the ways a customer typically responds in that stage.
 # They build the "Reactions" tree across many calls. The AI judge picks one for
@@ -74,10 +82,10 @@ stages:
     # not "sari": it means "OK" and starts half of all Tamil sentences
     keywords: [nandri, link, anupp, koopdaren, nalla naal, pannatuma, pannunga]
     reactions:
-      - {id: agrees, label: Agrees, keywords: [pannunga, ok pannunga]}
-      - {id: declines, label: Declines, keywords: [venaam, vendaam]}
-      - {id: callback, label: Asks for a callback, keywords: [naalaikku, koopdunga]}
-      - {id: non_committal, label: Non-committal, keywords: [paakalaam, yosichu, solren]}
+      - {id: agrees, label: Agrees, keywords: [pannunga, ok pannunga], outcome: positive}
+      - {id: declines, label: Declines, keywords: [venaam, vendaam], outcome: negative}
+      - {id: callback, label: Asks for a callback, keywords: [naalaikku, koopdunga], outcome: neutral}
+      - {id: non_committal, label: Non-committal, keywords: [paakalaam, yosichu, solren], outcome: neutral}
 
 checks:
   # --- Intro

@@ -1,27 +1,30 @@
-"""Dashboard: home, calls, single-call view, upload, reactions tree, call plans.
+"""Dashboard: everything is per campaign (picked in the sidebar).
+
+Pages: KPIs (home), Calls, Insights, Issues, Upload, Call plan (instruction.md
+and the plan made from it), and one page per call.
 
 Design note: server-rendered HTML (Jinja) with small scripts for the waveform
 (wavesurfer.js) and job progress. No Node build step: run `calldoctor serve`
 and open the browser. Uploaded calls are copied into data/uploads/<call_id>/
-and analysed in a background job (see jobs.py).
+and analysed in a background job; after each one, the campaign's insights and
+issues refresh in the background too (see jobs.py, insights.py). Pages only
+read stored results, so they never wait for Claude.
 """
 from __future__ import annotations
 
 import json
 import re
 import shutil
-from collections import Counter
-from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from . import issues, jobs, reactions, store
-from .checklist import CHECKLIST_DIR, load_checklist
+from . import campaigns, insights, issues, jobs, store
+from .checklist import Checklist, load_plan
 from .ingest import load_call, parse_text_transcript
-from .llm import CALL_GOALS
 from .models import Call, Report
 
 app = FastAPI(title="Call Doctor")
@@ -29,14 +32,28 @@ templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 UPLOADS_DIR = Path(__file__).resolve().parent.parent / "data" / "uploads"
 AUDIO_EXT = {".wav", ".mp3", ".flac", ".ogg"}
 TRANSCRIPT_EXT = {".json", ".txt"}
+COOKIE = "campaign"
 
 CATEGORY_LABELS = issues.CATEGORY_LABELS
-OPEN = ("open", "in_progress", "fix_shipped")
-templates.env.globals["open_issue_count"] = lambda: sum(r["status"] in OPEN for r in store.list_issues())
+OPEN = insights.OPEN
+templates.env.globals["campaign_list"] = campaigns.list_campaigns
+templates.env.globals["open_issue_count"] = lambda c=None: sum(r["status"] in OPEN for r in store.list_issues(c))
 
 
-def _page(request: Request, name: str, active: str, **ctx):
-    return templates.TemplateResponse(request, name, {"active": active, **ctx})
+def current(request: Request) -> str:
+    """The campaign picked in the sidebar (a cookie), or the first one with a plan."""
+    ids = [c.id for c in campaigns.list_campaigns() if c.has_plan]
+    want = request.cookies.get(COOKIE)
+    if want in ids:
+        return want
+    if not ids:
+        raise HTTPException(500, "No campaign with a call plan in campaigns/. Add one on /campaigns/new.")
+    return ids[0]
+
+
+def _page(request: Request, name: str, active: str, status_code: int = 200, **ctx):
+    ctx.setdefault("current_campaign", current(request))
+    return templates.TemplateResponse(request, name, {"active": active, **ctx}, status_code=status_code)
 
 
 def _load(call_id: str) -> tuple[Report, object]:
@@ -47,46 +64,57 @@ def _load(call_id: str) -> tuple[Report, object]:
     return report, row
 
 
-def all_reports() -> list[Report]:
+def all_reports(campaign: str | None = None) -> list[Report]:
     out = []
-    for row in store.list_calls():
+    for row in store.list_calls(campaign):
         p = Path(row["report_path"])
         if p.exists():
             out.append(Report.model_validate_json(p.read_text(encoding="utf-8")))
     return out
 
 
-def call_types() -> list[str]:
-    return sorted(p.stem for p in CHECKLIST_DIR.glob("*.yaml"))
+@app.post("/campaign")
+def switch_campaign(request: Request, campaign: str = Form(...)):
+    if not (c := campaigns.get(campaign)) or not c.has_plan:
+        raise HTTPException(404, f"No campaign '{campaign}' with a call plan")
+    # back to the same section; a single call or issue belongs to the old campaign
+    path = urlparse(request.headers.get("referer", "/")).path or "/"
+    section = "/" + path.strip("/").split("/")[0] if path.strip("/") else "/"
+    if section in ("/campaigns", "/campaign"):
+        section = "/plan"
+    resp = RedirectResponse(section, status_code=303)
+    resp.set_cookie(COOKIE, campaign, max_age=60 * 60 * 24 * 365, samesite="lax")
+    return resp
 
 
-# ---------------------------------------------------------------- home + calls
+# ---------------------------------------------------------------- KPIs (home)
 
 @app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 def home(request: Request):
-    reps = all_reports()
-    hour = datetime.now().hour
-    greeting = "Good morning" if hour < 12 else ("Good afternoon" if hour < 17 else "Good evening")
-    stage_issues = Counter(s.name for r in reps if r.plan for s in r.plan.stages
-                           if s.status in ("problems", "missed"))
-    flag_kinds = Counter(CATEGORY_LABELS.get(f.category, f.category) for r in reps for f in r.flags)
-    attention = [r for r in reps if r.score < 50]
-    views = _issue_views(reps)
+    cid = current(request)
+    plan = load_plan(cid)
+    reps = all_reports(cid)
+    insights.ensure(cid, reps, plan)
+    k = insights.kpis(reps, plan)
+    views = _issue_views(reps, cid)
     open_issues = sorted((v for v in views if v.status in OPEN),
                          key=lambda v: (v.verification != "back", issues.SEV_RANK[v.severity], -v.calls_affected))
-    n_new = len(_candidates(reps, views))
-    return _page(request, "home.html", "home", greeting=greeting, reports=reps[:6],
-                 open_issues=open_issues, n_new=n_new,
-                 n=len(reps), avg=(sum(r.score for r in reps) / len(reps)) if reps else None,
-                 attention=attention, stage_issue=stage_issues.most_common(1),
-                 flag_kind=flag_kinds.most_common(1), jobs=jobs.active())
+    stored, fresh = insights.load(cid, reps, plan)
+    top_problems = issues.find_candidates(reps, issues.names_for([plan]), set())[:6]
+    return _page(request, "home.html", "home", k=k, plan=plan, campaign=campaigns.get(cid),
+                 open_issues=open_issues, top_problems=top_problems, tree=stored.tree, fresh=fresh,
+                 note=stored.note, recent=reps[:5], jobs=jobs.active())
 
+
+# ---------------------------------------------------------------- calls
 
 @app.get("/calls", response_class=HTMLResponse)
 def calls(request: Request, q: str = ""):
     rows = []
     needle = q.strip().lower()
-    for r in all_reports():
+    cid = current(request)
+    plan = load_plan(cid)
+    for r in all_reports(cid):
         hit = None
         if needle:
             if needle in r.call_id.lower():
@@ -99,7 +127,7 @@ def calls(request: Request, q: str = ""):
                         break
             if hit is None:
                 continue
-        rows.append({"r": r, "hit": hit})
+        rows.append({"r": r, "hit": hit, "outcome": insights.outcome_of(r, plan)})
     return _page(request, "calls.html", "calls", rows=rows, q=q, jobs=jobs.active())
 
 
@@ -117,14 +145,21 @@ def call_view(request: Request, call_id: str):
     plan = report.plan
     stages = plan.stages if plan else []
     try:
-        reaction_labels = reactions.all_labels(load_checklist(report.call_type))
+        cplan = load_plan(report.campaign)
+        reaction_labels = {"other": "Other", **{r.id: r.label for s in cplan.stages for r in s.reactions}}
+        outcome = insights.outcome_of(report, cplan)
     except FileNotFoundError:
-        reaction_labels = {}
+        reaction_labels, outcome = {}, "none"
     reactions_by_stage: dict[str, list] = {}
     for cr in report.reactions:
         reactions_by_stage.setdefault(cr.stage_id, []).append(cr)
     duration = max(report.audio.duration, max((t.end for t in report.turns), default=1.0))
-    return _page(request, "call.html", "calls",
+    # the few moments that matter most, for the overview (worst first, then in call order)
+    key_moments = sorted((f for f in report.flags if f.evidence_ok),
+                         key=lambda f: (issues.SEV_RANK[f.severity], f.start))[:5]
+    key_moments.sort(key=lambda f: f.start)
+    fixes_for = {fid: s for s in report.suggestions for fid in s.flag_ids}
+    return _page(request, "call.html", "calls", current_campaign=report.campaign,
         r=report, flags_by_turn=flags_by_turn, loose_flags=loose,
         turn_audio={t.turn_id: t for t in report.audio.turns},
         flag_index={f.id: f for f in report.flags}, labels=CATEGORY_LABELS,
@@ -137,10 +172,12 @@ def call_view(request: Request, call_id: str):
         stage_pending={s.stage_id: any(c.stage == s.stage_id and c.kind == "llm" and c.passed is None
                                        for c in report.checks) for s in stages},
         overall_checks=[c for c in report.checks if c.stage == "overall"],
+        failed_checks=[c for c in report.checks if c.passed is False],
         duration=duration,
         turn_stage={tid: s.stage_id for s in stages for tid in s.turn_ids},
         reactions_by_stage=reactions_by_stage, reaction_labels=reaction_labels,
         turn_text={t.id: t.text for t in report.turns},
+        key_moments=key_moments, fixes_for=fixes_for, outcome=outcome,
     )
 
 
@@ -165,7 +202,7 @@ def audio_file(call_id: str):
 
 @app.get("/api/jobs")
 def api_jobs():
-    return JSONResponse([{"id": j.id, "call_id": j.call_id, "status": j.status,
+    return JSONResponse([{"id": j.id, "call_id": j.call_id, "kind": j.kind, "status": j.status,
                           "last": j.log[-1] if j.log else "", "error": j.error}
                          for j in jobs.active()])
 
@@ -201,13 +238,14 @@ def _save_audio(data: bytes, filename: str, folder: Path, agent_channel: str) ->
     sf.write(str(folder / "call.wav"), x[:, :2], sr, subtype="PCM_16")
 
 
-def _save_transcript(text: str, filename: str, folder: Path, call_id: str, call_type: str) -> None:
+def _save_transcript(text: str, filename: str, folder: Path, call_id: str, campaign: str) -> None:
     if filename.lower().endswith(".json"):
         try:
             data = json.loads(text)
         except json.JSONDecodeError as e:
             raise ValueError(f"'{filename}' is not valid JSON: {e}")
-        data.update(call_id=call_id, call_type=call_type)
+        data.pop("call_type", None)
+        data.update(call_id=call_id, campaign=campaign)
         data.pop("audio", None)                     # the uploaded audio is call.wav next to it
         Call.model_validate(data)
         (folder / "call.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -216,28 +254,34 @@ def _save_transcript(text: str, filename: str, folder: Path, call_id: str, call_
         (folder / "transcript.txt").write_text(text, encoding="utf-8")
 
 
+def _campaign_choices():
+    return [c for c in campaigns.list_campaigns() if c.has_plan]
+
+
 @app.get("/upload", response_class=HTMLResponse)
 def upload_form(request: Request):
-    return _page(request, "upload.html", "upload", call_types=call_types(), error=None, form={})
+    return _page(request, "upload.html", "upload", choices=_campaign_choices(), error=None,
+                 form={"campaign": current(request)})
 
 
 @app.post("/upload", response_class=HTMLResponse)
 async def upload(request: Request,
                  files: list[UploadFile] = File(default=[]),
-                 pasted: str = Form(""), call_type: str = Form("first_call"),
+                 pasted: str = Form(""), campaign: str = Form(""),
                  agent_channel: str = Form("left"), call_id: str = Form("")):
-    form = {"pasted": pasted, "call_type": call_type, "agent_channel": agent_channel, "call_id": call_id}
+    campaign = campaign or current(request)
+    form = {"pasted": pasted, "campaign": campaign, "agent_channel": agent_channel, "call_id": call_id}
 
     def fail(msg: str):
-        return templates.TemplateResponse(request, "upload.html", {
-            "active": "upload", "call_types": call_types(), "error": msg, "form": form}, status_code=400)
+        return _page(request, "upload.html", "upload", status_code=400,
+                     choices=_campaign_choices(), error=msg, form=form)
 
     # One drop zone takes everything; sort by extension.
     files = [f for f in files if f.filename]
     audio = [f for f in files if Path(f.filename).suffix.lower() in AUDIO_EXT]
     transcript = [f for f in files if Path(f.filename).suffix.lower() in TRANSCRIPT_EXT]
-    if call_type not in call_types():
-        return fail(f"Unknown call type '{call_type}'.")
+    if campaign not in {c.id for c in _campaign_choices()}:
+        return fail(f"Unknown campaign '{campaign}'.")
     for f in files:
         if f not in audio and f not in transcript:
             return fail(f"'{f.filename}': use WAV, MP3, FLAC or OGG for recordings, "
@@ -276,136 +320,178 @@ async def upload(request: Request,
                 _save_audio(await g["audio"].read(), g["audio"].filename, folder, agent_channel)
             if "transcript" in g:
                 text = (await g["transcript"].read()).decode("utf-8-sig")
-                _save_transcript(text, g["transcript"].filename, folder, cid, call_type)
+                _save_transcript(text, g["transcript"].filename, folder, cid, campaign)
             elif "pasted" in g:
-                _save_transcript(g["pasted"], "pasted.txt", folder, cid, call_type)
-            (folder / "meta.json").write_text(json.dumps({"call_id": cid, "call_type": call_type}), encoding="utf-8")
+                _save_transcript(g["pasted"], "pasted.txt", folder, cid, campaign)
+            (folder / "meta.json").write_text(json.dumps({"call_id": cid, "campaign": campaign}), encoding="utf-8")
             load_call(folder)                       # fail now, with a clear message, not in the job
         except (ValueError, UnicodeDecodeError) as e:
             shutil.rmtree(folder, ignore_errors=True)
             return fail(f"{stem}: {e}")
         jobs.submit(cid, folder)
-    return RedirectResponse("/calls", status_code=303)
+    resp = RedirectResponse("/calls", status_code=303)
+    resp.set_cookie(COOKIE, campaign, max_age=60 * 60 * 24 * 365, samesite="lax")
+    return resp
 
 
-# ---------------------------------------------------------------- reactions + call plans
+# ---------------------------------------------------------------- insights
 
-_tree_cache: dict[tuple, reactions.ReactionTree] = {}
-
-
-@app.get("/reactions", response_class=HTMLResponse)
-def reactions_page(request: Request, type: str = "first_call"):
-    if type not in call_types():
-        raise HTTPException(404, f"Unknown call type '{type}'")
-    cl = load_checklist(type)
-    reps = [r for r in all_reports() if r.call_type == type]
-    key = (type, cl.fingerprint, reactions.fingerprint(reps))
-    if key not in _tree_cache:                      # Claude's summaries are reused until a call changes
-        _tree_cache[key] = reactions.build_tree(reps, cl)
-    return _page(request, "reactions.html", "reactions", tree=_tree_cache[key],
-                 call_types=call_types(), current=type, goal=CALL_GOALS.get(type, ""))
+@app.get("/insights", response_class=HTMLResponse)
+def insights_page(request: Request):
+    cid = current(request)
+    plan = load_plan(cid)
+    reps = all_reports(cid)
+    insights.ensure(cid, reps, plan)
+    stored, fresh = insights.load(cid, reps, plan)
+    return _page(request, "insights.html", "insights", tree=stored.tree, fresh=fresh, stored=stored,
+                 k=insights.kpis(reps, plan), plan=plan, jobs=jobs.active())
 
 
-@app.get("/checklists", response_class=HTMLResponse)
-def checklists(request: Request):
-    lists = [load_checklist(t) for t in call_types()]
-    return _page(request, "checklists.html", "checklists", lists=lists,
-                 folder=str(CHECKLIST_DIR), goals=CALL_GOALS)
+@app.get("/reactions")
+def old_reactions():
+    return RedirectResponse("/insights", status_code=301)
+
+
+# ---------------------------------------------------------------- call plan + campaigns
+
+@app.get("/plan", response_class=HTMLResponse)
+def plan_page(request: Request, msg: str = ""):
+    cid = current(request)
+    return _page(request, "plan.html", "plan", plan=load_plan(cid), campaign=campaigns.get(cid),
+                 instruction=campaigns.read_instruction(cid), msg=msg,
+                 folder=str(campaigns.CAMPAIGNS_DIR / cid))
+
+
+@app.post("/plan/instruction")
+def plan_instruction(request: Request, text: str = Form(...), action: str = Form("save")):
+    cid = current(request)
+    campaigns.save_instruction(cid, text)
+    if action == "regenerate":
+        return _regenerate(cid)
+    return RedirectResponse("/plan?msg=saved", status_code=303)
+
+
+@app.post("/plan/regenerate")
+def plan_regenerate(request: Request):
+    return _regenerate(current(request))
+
+
+def _regenerate(cid: str):
+    try:
+        plan, warning = campaigns.generate_plan(cid)
+    except ValueError as e:
+        return RedirectResponse(f"/plan?msg={_q(str(e))}", status_code=303)
+    return RedirectResponse(f"/plan?msg={'outline' if warning else 'ai'}", status_code=303)
+
+
+def _q(s: str) -> str:
+    from urllib.parse import quote
+    return quote(s[:300])
+
+
+@app.get("/checklists")
+def old_checklists():
+    return RedirectResponse("/plan", status_code=301)
+
+
+@app.get("/campaigns/new", response_class=HTMLResponse)
+def campaign_form(request: Request):
+    return _page(request, "campaign_new.html", "plan", error=None, form={})
+
+
+@app.post("/campaigns", response_class=HTMLResponse)
+async def campaign_create(request: Request, name: str = Form(""), text: str = Form(""),
+                          file: UploadFile | None = File(default=None)):
+    if file is not None and file.filename:
+        text = (await file.read()).decode("utf-8-sig")
+        name = name or Path(file.filename).stem.replace("_", " ")
+    if not name.strip() or not text.strip():
+        return _page(request, "campaign_new.html", "plan", status_code=400, form={"name": name, "text": text},
+                     error="Give the campaign a name and its instruction.md (paste it or choose the file).")
+    try:
+        cid, warning = campaigns.create(name.strip(), text)
+    except ValueError as e:
+        return _page(request, "campaign_new.html", "plan", status_code=400, form={"name": name, "text": text},
+                     error=str(e))
+    resp = RedirectResponse(f"/plan?msg={'outline' if warning else 'ai'}", status_code=303)
+    resp.set_cookie(COOKIE, cid, max_age=60 * 60 * 24 * 365, samesite="lax")
+    return resp
 
 
 # ---------------------------------------------------------------- issues
 
-def _names() -> dict:
-    return issues.names_for([load_checklist(t) for t in call_types()])
+def _names(plan: Checklist) -> dict:
+    return issues.names_for([plan])
 
 
-def _issue_views(reps: list[Report]) -> list[issues.IssueView]:
+def _issue_views(reps: list[Report], campaign: str) -> list[issues.IssueView]:
     seen = store.first_seen()
-    return [issues.view(row, reps, seen) for row in store.list_issues()]
+    return [issues.view(row, reps, seen) for row in store.list_issues(campaign)]
 
 
-def _candidates(reps, views) -> list[issues.Candidate]:
-    tracked = {s for v in views for s in v.signatures}   # incl. won't-fix: don't propose it again
-    return issues.find_candidates(reps, _names(), tracked)
-
-
-def _issues_page(request: Request, ai: issues.AIIssues | None = None, ai_error: str | None = None):
-    reps = all_reports()
-    views = _issue_views(reps)
-    cands = _candidates(reps, views)
-    names = _names()
-    columns = [(k, issues.STATUSES[k], [v for v in views if v.status == k])
-               for k in ("open", "in_progress", "fix_shipped", "done")]
-    return _page(request, "issues.html", "issues", columns=columns, candidates=cands,
-                 wont_fix=[v for v in views if v.status == "wont_fix"],
-                 ai=ai, ai_error=ai_error, stage_names=names["stages"],
-                 known_sigs=sorted({c.signature for c in cands} | {s for v in views for s in v.signatures}),
-                 describe=lambda sig: issues.describe(sig, names))
+def _candidates(reps, views, plan: Checklist) -> list[issues.Candidate]:
+    # incl. won't-fix and deleted ones: don't propose them again
+    tracked = {s for v in views for s in v.signatures} | store.dismissed(plan.campaign)
+    return issues.find_candidates(reps, _names(plan), tracked)
 
 
 @app.get("/issues", response_class=HTMLResponse)
 def issues_page(request: Request):
-    return _issues_page(request)
+    cid = current(request)
+    plan = load_plan(cid)
+    reps = all_reports(cid)
+    insights.ensure(cid, reps, plan)
+    views = _issue_views(reps, cid)
+    cands = _candidates(reps, views, plan)
+    names = _names(plan)
+    columns = [(k, issues.STATUSES[k], [v for v in views if v.status == k])
+               for k in ("open", "in_progress", "fix_shipped", "done")]
+    stored, fresh = insights.load(cid, reps, plan)
+    return _page(request, "issues.html", "issues", columns=columns, candidates=cands,
+                 wont_fix=[v for v in views if v.status == "wont_fix"], note=stored.note if fresh else None,
+                 refreshing=not fresh, stage_names=names["stages"], jobs=jobs.active(),
+                 known_sigs=sorted({c.signature for c in cands} | {s for v in views for s in v.signatures}),
+                 describe=lambda sig: issues.describe(sig, names))
 
 
 @app.post("/issues", response_class=HTMLResponse)
-def issue_create(title: str = Form(...), description: str = Form(""), severity: str = Form("medium"),
+def issue_create(request: Request, title: str = Form(...), description: str = Form(""), severity: str = Form("medium"),
                  stage: str = Form(""), signature: str = Form(""), fix: str = Form("")):
-    iid = store.create_issue(title=title.strip(), description=description.strip(),
+    iid = store.create_issue(campaign=current(request), title=title.strip(), description=description.strip(),
                              severity=severity if severity in issues.SEV_RANK else "medium",
                              stage=stage or None, signatures=json.dumps([signature] if signature else []),
                              fix=fix.strip(), source="manual")
     return RedirectResponse(f"/issues/{iid}", status_code=303)
 
 
-def _track(c: issues.Candidate) -> int:
+def _track(c: issues.Candidate, campaign: str) -> int:
     pct = round(100 * c.calls / c.total) if c.total else 0
     desc = f"Found automatically in {c.calls} of {c.total} calls ({pct}%)."
     if c.examples and c.examples[0].note:
         desc += f" Example: {c.examples[0].note}"
-    return store.create_issue(title=c.title, description=desc, severity=c.severity, stage=c.stage,
-                              signatures=json.dumps([c.signature]), fix=c.fix, source="auto")
+    return store.create_issue(campaign=campaign, title=c.title, description=desc, severity=c.severity,
+                              stage=c.stage, signatures=json.dumps([c.signature]), fix=c.fix, source="auto")
 
 
 @app.post("/issues/track")
-def issue_track(signature: str = Form(...)):
-    reps = all_reports()
-    c = next((c for c in _candidates(reps, _issue_views(reps)) if c.signature == signature), None)
+def issue_track(request: Request, signature: str = Form(...)):
+    cid = current(request)
+    plan = load_plan(cid)
+    reps = all_reports(cid)
+    c = next((c for c in _candidates(reps, _issue_views(reps, cid), plan) if c.signature == signature), None)
     if c is None:
         raise HTTPException(404, "That problem is already tracked or no longer found")
-    return RedirectResponse(f"/issues/{_track(c)}", status_code=303)
+    return RedirectResponse(f"/issues/{_track(c, cid)}", status_code=303)
 
 
 @app.post("/issues/track-all")
-def issue_track_all():
-    reps = all_reports()
-    for c in _candidates(reps, _issue_views(reps)):
-        _track(c)
+def issue_track_all(request: Request):
+    cid = current(request)
+    plan = load_plan(cid)
+    reps = all_reports(cid)
+    for c in _candidates(reps, _issue_views(reps, cid), plan):
+        _track(c, cid)
     return RedirectResponse("/issues", status_code=303)
-
-
-@app.post("/issues/ai", response_class=HTMLResponse)
-def issue_ai(request: Request, type: str = Form("first_call")):
-    import anthropic
-
-    reps = all_reports()
-    cands = _candidates(reps, _issue_views(reps))
-    if not cands:
-        return _issues_page(request, ai_error="Nothing new to group: every problem found is already tracked.")
-    try:
-        return _issues_page(request, ai=issues.ai_group(cands, CALL_GOALS.get(type, "")))
-    except (anthropic.APIError, RuntimeError) as e:
-        return _issues_page(request, ai_error=f"Claude is unavailable, so problems stay ungrouped: "
-                                              f"{getattr(e, 'message', e)}")
-
-
-@app.post("/issues/ai/accept")
-def issue_ai_accept(payload: str = Form(...)):
-    i = issues.AIIssue.model_validate_json(payload)
-    iid = store.create_issue(title=i.title, description=i.description, severity=i.severity,
-                             stage=i.stage, signatures=json.dumps(i.signatures), fix=i.fix, source="ai",
-                             tasks=json.dumps([{"text": t, "done": False} for t in i.tasks]))
-    return RedirectResponse(f"/issues/{iid}", status_code=303)
 
 
 def _get_issue(issue_id: int):
@@ -418,14 +504,16 @@ def _get_issue(issue_id: int):
 @app.get("/issues/{issue_id}", response_class=HTMLResponse)
 def issue_detail(request: Request, issue_id: int):
     row = _get_issue(issue_id)
-    reps = all_reports()
+    plan = load_plan(row["campaign"])
+    reps = all_reports(row["campaign"])
     v = issues.view(row, reps, store.first_seen())
-    names = _names()
-    cands = _candidates(reps, _issue_views(reps))
+    names = _names(plan)
+    cands = _candidates(reps, _issue_views(reps, row["campaign"]), plan)
     by_call: dict[str, list] = {}
     for e in v.evidence:
         by_call.setdefault(e.call_id, []).append(e)
-    return _page(request, "issue.html", "issues", i=v, by_call=by_call, statuses=issues.STATUSES,
+    return _page(request, "issue.html", "issues", current_campaign=row["campaign"],
+                 i=v, by_call=by_call, statuses=issues.STATUSES,
                  stage_names=names["stages"], describe=lambda sig: issues.describe(sig, names),
                  addable=[c.signature for c in cands])
 
@@ -477,6 +565,7 @@ def issue_signatures(issue_id: int, action: str = Form(...), signature: str = Fo
 
 @app.post("/issues/{issue_id}/delete")
 def issue_delete(issue_id: int):
-    _get_issue(issue_id)
+    row = _get_issue(issue_id)
+    store.dismiss(row["campaign"], json.loads(row["signatures"]))   # so it isn't auto-created again
     store.delete_issue(issue_id)
     return RedirectResponse("/issues", status_code=303)

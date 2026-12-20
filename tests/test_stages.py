@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from calldoctor import audio
-from calldoctor.checklist import evaluate, load_checklist
+from calldoctor.checklist import evaluate, load_plan
 from calldoctor.ingest import load_call
 from calldoctor.models import JudgeOutput, StageReading
 from calldoctor.stages import build_plan, spans_for, split_by_keywords
@@ -13,7 +13,7 @@ EMPTY = JudgeOutput(turns=[], flags=[], checks=[], summary="")
 def plan_for(call_id, judge=EMPTY):
     folder = CALLS / call_id
     call = load_call(folder)
-    cl = load_checklist(call.call_type)
+    cl = load_plan(call.campaign)
     m = audio.analyze(call, folder)
     checks = evaluate(cl, call, m, judge.checks)
     from calldoctor.pipeline import merge_flags

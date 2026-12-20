@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}New campaign · Call Doctor{% endblock %}
+{% block body %}
+<div class="page-title"><div><h1>New campaign</h1>
+  <p>A campaign is one kind of call (a website offer, a follow-up, a paid-plan upgrade). Give it the agent's instruction.md and Call Doctor makes the call plan to score its calls against.</p></div></div>
+{% if error %}<div class="warn" style="margin:0 0 14px">{{ error }}</div>{% endif %}
+<form class="panel" method="post" action="/campaigns" enctype="multipart/form-data" style="display:grid;gap:14px;max-width:900px">
+  <label>Name<br><input name="name" value="{{ form.name|default('') }}" placeholder="e.g. Follow-up: website review" style="width:100%;margin-top:6px;background:var(--panel-2);color:var(--ink);border:1px solid var(--line-2);border-radius:10px;padding:9px 12px;font:inherit"></label>
+  <label>instruction.md file<br><input type="file" name="file" accept=".md,.txt" style="margin-top:6px"></label>
+  <label>…or paste it<br><textarea name="text" rows="16" placeholder="# Follow-up&#10;&#10;Goal: ...&#10;Brand: Jeffi Stores&#10;&#10;## Call flow&#10;1. **Intro**: ...&#10;2. **Review**: ...&#10;&#10;## Objections&#10;- Busy right now: ...&#10;&#10;## Rules&#10;- ..." style="width:100%;margin-top:6px;background:var(--panel-2);color:var(--ink);border:1px solid var(--line-2);border-radius:12px;padding:12px;font:13.5px/1.55 ui-monospace,Consolas,monospace">{{ form.text|default('') }}</textarea></label>
+  <div><button class="btn primary">Create campaign</button>
+    <span class="muted" style="font-size:13px;margin-left:10px">Claude writes the plan; if it's unavailable, the numbered call flow, objections and rules are read directly.</span></div>
+</form>
+{% endblock %}

@@ -2,6 +2,18 @@
 {% block title %}{{ r.call_id }} · Call Doctor{% endblock %}
 {% block head %}
 <style>
+  .ov-stages { display: flex; gap: 8px; flex-wrap: wrap; }
+  .ov-st { flex: 1 1 120px; border-radius: 12px; padding: 9px 12px; background: var(--panel-2); border-left: 4px solid var(--faint); color: var(--ink); font-size: 13px; }
+  .ov-st:hover { text-decoration: none; background: var(--panel-3); }
+  .ov-st b { display: block; font-size: 14px; } .ov-st span { color: var(--muted); }
+  .ov-st.st-good { border-left-color: var(--pass); } .ov-st.st-problems { border-left-color: var(--medium); } .ov-st.st-missed { border-left-color: var(--high); }
+  .moment { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .moment:last-child { border-bottom: 0; }
+  .moment .q { font-size: 13.5px; margin-top: 4px; color: #c9cce0; }
+  .moment .mfix { font-size: 13.5px; margin-top: 6px; background: var(--pass-bg); color: #a6f4c5; border-radius: 8px; padding: 5px 10px; }
+  .moment .see { font-size: 12.5px; display: inline-block; margin-top: 6px; }
+</style>
+<style>
   .hero { display: flex; gap: 26px; align-items: flex-start; }
   .big-score { font-size: 52px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
   .big-score small { font-size: 16px; color: var(--muted); font-weight: 600; }
@@ -130,11 +142,13 @@
     <div class="big-score {{ cls }}">{{ r.score|round|int }}<small>/100</small></div>
     <div style="flex:1">
       <div style="display:flex;align-items:center;gap:10px">
-        <h1>{{ r.call_id }} <span class="muted" style="font-weight:500;font-size:15px">· {{ r.call_type.replace('_',' ') }}</span></h1>
+        <h1>{{ r.call_id }} <span class="muted" style="font-weight:500;font-size:15px">· {{ r.campaign.replace('_',' ') }}</span></h1>
         <form method="post" action="/calls/{{ r.call_id }}/reanalyze" style="margin:0 0 0 auto"><button class="btn small" title="Run the analysis again">Re-analyse</button></form>
       </div>
       <div style="margin-top:4px">{{ r.summary }}</div>
       <div class="chips">
+        {% set oc = {'positive': ('Goal reached', 'var(--pass)'), 'neutral': ('Undecided / callback', 'var(--medium)'), 'negative': ('Said no', 'var(--high)'), 'none': ('No clear outcome', 'var(--muted)')}[outcome] %}
+        <span class="chip">Outcome <b style="color:{{ oc[1] }}">{{ oc[0] }}</b></span>
         <span class="chip">Length <b>{{ mmss(r.audio.duration) }}</b></span>
         <span class="chip">Agent talk <b>{{ (r.audio.talk_ratio_agent * 100)|round|int }}%</b></span>
         {% if r.audio.median_agent_delay is not none %}
@@ -164,10 +178,65 @@
 </div>
 
 <nav class="tabs">
-  <button class="tab" data-tab="monitor">Monitoring</button>
+  <button class="tab" data-tab="overview">Overview</button>
   {% set n_issues = plan.stages|selectattr('status','in',['problems','missed'])|list|length if plan else 0 %}
   <button class="tab" data-tab="plan">Call plan{% if n_issues %} <span class="tab-count">{{ n_issues }} stage issue{{ 's' if n_issues > 1 }}</span>{% endif %}</button>
+  <button class="tab" data-tab="transcript">Transcript <span class="muted" style="font-size:12px;font-weight:500">{{ r.turns|length }} turns</span></button>
 </nav>
+
+<section id="tab-overview" class="tabpane">
+<div class="grid">
+  <div>
+    {% if plan %}
+    <div class="panel">
+      <h2>Stages</h2>
+      <div class="ov-stages">
+        {% for s in plan.stages if s.status != 'not_needed' %}
+        <a class="ov-st st-{{ s.status }}" href="#plan" onclick="showTab('plan')" title="{{ s.status_reasons|join(' ') }}">
+          <b>{{ s.name }}</b><span>{{ {'good': 'Done well', 'problems': 'Had problems', 'missed': 'Skipped'}.get(s.status, s.status) }}</span></a>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+    <div class="panel">
+      <h2>Key moments <span class="muted" style="font-weight:500;font-size:13px">· the {{ key_moments|length }} that matter most{% if r.flags|length > key_moments|length %} of {{ r.flags|length }} flags{% endif %}</span></h2>
+      {% for f in key_moments %}
+      <div class="moment" id="m-{{ f.id }}">
+        <button class="ts" onclick="seek({{ f.start }})" title="Play from here">▶ {{ mmss(f.start) }}</button>
+        <div style="min-width:0">
+          <div>{{ sev_pill(f.severity) }} <b>{{ labels.get(f.category, f.category) }}</b>{% if f.turn_id in turn_stage %} <span class="muted">in {{ stage_names[turn_stage[f.turn_id]] }}</span>{% endif %}</div>
+          <div style="font-size:14px;margin-top:2px">{{ f.explanation }}</div>
+          {% if f.quote %}<div class="q">“{{ f.quote }}”{% if f.translation %} <span class="muted">· {{ f.translation }}</span>{% endif %}</div>{% endif %}
+          {% if f.id in fixes_for %}<div class="mfix"><b>Fix:</b> {{ fixes_for[f.id].change }}</div>{% endif %}
+          {% if f.turn_id %}<a class="see" href="#transcript" onclick="goTurn('{{ f.turn_id }}'); return false">See in transcript</a>{% endif %}
+        </div>
+      </div>
+      {% else %}<p class="muted">Nothing went wrong that Call Doctor could detect.</p>{% endfor %}
+    </div>
+  </div>
+  <div class="side">
+    <div class="panel">
+      <h2>Failed checks <span class="muted" style="font-weight:500;font-size:13px">· {{ failed_checks|length }} of {{ r.checks|length }}</span></h2>
+      {% for c in failed_checks %}
+      <div class="check"><span class="mark fail">✗</span><div><div>{{ c.description }}</div><div class="why">{{ c.reason }}</div></div></div>
+      {% else %}<p class="muted" style="margin:0">None{{ ' (AI checks did not run)' if r.warnings }}.</p>{% endfor %}
+    </div>
+    <div class="panel">
+      <h2>Suggested fixes</h2>
+      {% if not r.suggestions %}<p class="muted">{{ 'None: the AI judge did not run.' if r.warnings else 'Nothing to fix.' }}</p>{% endif %}
+      {% for s in r.suggestions %}
+      <div class="fix">
+        <div class="target">{{ s.target.replace('_',' ') }}
+          {% for fid in s.flag_ids %}{% if fid in flag_index %}<a href="#{{ fid }}" onclick="seek({{ flag_index[fid].start }})" style="text-transform:none;font-weight:600"> {{ fid }}</a>{% endif %}{% endfor %}</div>
+        <div style="margin-top:2px">{{ s.change }}</div>
+        {% if s.example_tanglish %}<div class="ex">“{{ s.example_tanglish }}”</div>{% endif %}
+        <div class="muted" style="font-size:12px;margin-top:4px">{{ s.rationale }}</div>
+      </div>
+      {% endfor %}
+      <div class="versions">{% for k, v in r.versions.items() %}{{ k }}: {{ v }}{{ ' · ' if not loop.last }}{% endfor %}</div>
+  </div>
+</div>
+</section>
 
 <section id="tab-plan" class="tabpane" hidden>
 {% if not plan %}
@@ -275,7 +344,7 @@
 {% endif %}
 </section>
 
-<section id="tab-monitor" class="tabpane">
+<section id="tab-transcript" class="tabpane" hidden>
 <div class="grid">
   <div class="panel">
     <h2>Turn by turn</h2>
@@ -322,19 +391,6 @@
       {% endfor %}
     </div>
 
-    <div class="panel">
-      <h2>Suggested fixes</h2>
-      {% if not r.suggestions %}<p class="muted">{{ 'None: the AI judge did not run.' if r.warnings else 'Nothing to fix.' }}</p>{% endif %}
-      {% for s in r.suggestions %}
-      <div class="fix">
-        <div class="target">{{ s.target.replace('_',' ') }}
-          {% for fid in s.flag_ids %}{% if fid in flag_index %}<a href="#{{ fid }}" onclick="seek({{ flag_index[fid].start }})" style="text-transform:none;font-weight:600"> {{ fid }}</a>{% endif %}{% endfor %}</div>
-        <div style="margin-top:2px">{{ s.change }}</div>
-        {% if s.example_tanglish %}<div class="ex">“{{ s.example_tanglish }}”</div>{% endif %}
-        <div class="muted" style="font-size:12px;margin-top:4px">{{ s.rationale }}</div>
-      </div>
-      {% endfor %}
-      <div class="versions">{% for k, v in r.versions.items() %}{{ k }}: {{ v }}{{ ' · ' if not loop.last }}{% endfor %}</div>
     </div>
   </div>
 </div>
@@ -351,17 +407,20 @@
   const showTab = (name) => {
     for (const b of document.querySelectorAll(".tab")) b.classList.toggle("on", b.dataset.tab === name);
     for (const p of document.querySelectorAll(".tabpane")) p.hidden = p.id !== "tab-" + name;
-    history.replaceState(null, "", location.pathname + location.search + (name === "monitor" ? "" : "#" + name));
+    history.replaceState(null, "", location.pathname + location.search + (name === "overview" ? "" : "#" + name));
   };
+  window.showTab = showTab;
   for (const b of document.querySelectorAll(".tab")) b.onclick = () => showTab(b.dataset.tab);
-  showTab(location.hash === "#plan" ? "plan" : "monitor");
+  // a link to a moment (?t=48.5) opens the transcript there; otherwise start with the overview
+  const startT = new URLSearchParams(location.search).get("t");
+  showTab(["#plan", "#transcript"].includes(location.hash) ? location.hash.slice(1) : (startT ? "transcript" : "overview"));
 
   let ws = null;
   window.seek = (t) => { if (ws) { ws.setTime(Math.max(0, t - 0.3)); ws.play(); } };
   window.goTurn = (id) => {
-    showTab("monitor");
+    showTab("transcript");
     const el = document.getElementById("turn-" + id);
-    if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); seek(+el.dataset.start); }
+    if (el) { setTimeout(() => el.scrollIntoView({ block: "center" }), 0); seek(+el.dataset.start); }   // after the tab has rendered
   };
   const DURATION = {{ duration }};
   const playhead = document.getElementById("playhead");

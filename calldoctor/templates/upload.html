@@ -51,9 +51,9 @@
   <div>
     <div class="panel">
       <h2>Options</h2>
-      <label class="f" for="call_type" style="margin-top:0">Call type</label>
-      <select name="call_type" id="call_type">
-        {% for t in call_types %}<option value="{{ t }}" {{ 'selected' if form.call_type == t }}>{{ t.replace('_', ' ') }}</option>{% endfor %}
+      <label class="f" for="campaign" style="margin-top:0">Campaign</label>
+      <select name="campaign" id="campaign">
+        {% for c in choices %}<option value="{{ c.id }}" {{ 'selected' if form.campaign == c.id }}>{{ c.name }}</option>{% endfor %}
       </select>
       <label class="f">Which channel is the agent? (stereo recordings)</label>
       <div class="radio">

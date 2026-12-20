@@ -21,6 +21,7 @@ class Job:
     id: str
     call_id: str
     folder: str
+    kind: str = "analyse"           # analyse (one call) | insights (refresh a campaign)
     status: str = "queued"          # queued | running | done | failed
     log: list[str] = field(default_factory=list)
     error: str | None = None
@@ -35,6 +36,18 @@ _lock = threading.Lock()
 
 def submit(call_id: str, folder: Path) -> Job:
     job = Job(id=uuid.uuid4().hex[:10], call_id=call_id, folder=str(folder))
+    JOBS[job.id] = job
+    _queue.put(job.id)
+    _ensure_worker()
+    return job
+
+
+def submit_insights(campaign: str) -> Job:
+    """Refresh a campaign's insights and issues; one queued refresh per campaign is enough."""
+    for j in JOBS.values():
+        if j.kind == "insights" and j.folder == campaign and j.status == "queued":
+            return j
+    job = Job(id=uuid.uuid4().hex[:10], call_id=f"Insights: {campaign}", folder=campaign, kind="insights")
     JOBS[job.id] = job
     _queue.put(job.id)
     _ensure_worker()
@@ -58,13 +71,19 @@ def _ensure_worker() -> None:
 
 
 def _run() -> None:
+    from . import insights
     from .pipeline import analyze_folder
 
     while True:
         job = JOBS[_queue.get()]
         job.status = "running"
         try:
-            analyze_folder(job.folder, log=job.log.append)
+            if job.kind == "insights":
+                insights.refresh(job.folder, log=job.log.append)
+            else:
+                report = analyze_folder(job.folder, log=job.log.append)
+                if insights.AUTO:                   # every new call updates its campaign's insights
+                    submit_insights(report.campaign)
             job.status = "done"
         except Exception as e:                      # shown on the page; the worker keeps going
             job.status, job.error = "failed", f"{type(e).__name__}: {e}"

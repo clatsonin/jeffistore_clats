@@ -43,7 +43,7 @@ def fake_claude(monkeypatch, tmp_path):
                     for c in cl.llm_checks],
             summary="Bad call.")
 
-    def suggest(call, flags, checks, agent_prompt=None):
+    def suggest(call, flags, checks, agent_prompt=None, goal=""):
         calls["suggest_flags"] = [f.id for f in flags]
         return SuggestOutput(suggestions=[Suggestion(
             flag_ids=["f1"], target="opening_line", change="Change the opening line to: ...",

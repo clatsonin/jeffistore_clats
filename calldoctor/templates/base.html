@@ -51,6 +51,15 @@
   nav.side a svg { flex: none; color: var(--muted); } nav.side a.on svg { color: var(--ink); }
   nav.side .spacer { flex: 1; }
   nav.side .foot { border-top: 1px solid var(--line); padding-top: 10px; font-size: 12px; color: var(--faint); padding-left: 16px; }
+  /* campaign switcher: everything below it is for this campaign */
+  .camp { background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; padding: 10px 12px 12px; margin-bottom: 12px; }
+  .camp label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 6px; }
+  .camp select { width: 100%; background: var(--panel-3); color: var(--ink); border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 10px; font: 600 15px "Outfit", system-ui; cursor: pointer; }
+  .camp .goal { font-size: 12px; color: var(--muted); margin-top: 7px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .camp .row { display: flex; justify-content: space-between; margin-top: 8px; font-size: 12.5px; }
+  .camp .stale { color: var(--medium); }
+  nav.side .camp .row a { display: inline; padding: 0; font-size: 12.5px; font-weight: 500; color: var(--accent); opacity: 1; white-space: nowrap; border-radius: 0; }
+  nav.side .camp .row a:hover { background: none; text-decoration: underline; }
   .nav-badge { margin-left: auto; font-size: 11px; font-weight: 700; background: var(--accent-bg); color: var(--accent); border-radius: 999px; padding: 1px 8px; }
 
   main { grid-row: 2; min-width: 0; padding: 28px 32px 80px;
@@ -92,7 +101,7 @@
     .shell { grid-template-rows: 64px auto 1fr; }
     .brand { display: none; } nav.side { grid-row: 2; flex-direction: row; overflow-x: auto; padding: 8px; border-right: 0; border-bottom: 1px solid var(--line); }
     nav.side a { font-size: 14px; padding: 8px 12px; white-space: nowrap; }
-    nav.side .spacer, nav.side .foot { display: none; } main { grid-row: 3; padding: 20px 16px 60px; }
+    nav.side .spacer, nav.side .foot { display: none; } .camp { margin: 0 8px 0 0; padding: 4px 8px; min-width: 180px; } .camp label, .camp .goal, .camp .row { display: none; } main { grid-row: 3; padding: 20px 16px 60px; }
     .who-am-i span:first-child { display: none; }
   }
 </style>
@@ -105,6 +114,8 @@
   'upload': '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
   'tree': '<path d="M12 3v6"/><path d="M5 21v-4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4"/><path d="M12 9v6"/><circle cx="12" cy="4" r="1.5"/><circle cx="5" cy="21" r="1.5"/><circle cx="12" cy="21" r="1.5"/><circle cx="19" cy="21" r="1.5"/>',
   'issues': '<circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/>',
+  'kpi': '<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-6"/>',
+  'bulb': '<path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V18h6v-1.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/>',
   'list': '<path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/>',
 } %}
 {% macro icon(name, size=20) %}<svg width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{{ icons[name]|safe }}</svg>{% endmacro %}
@@ -123,12 +134,22 @@
     <div class="who-am-i"><span>Jeffi Stores · voice agent QA</span><span class="avatar">J</span></div>
   </header>
   <nav class="side">
-    <a href="/" class="{{ 'on' if active == 'home' }}">{{ icon('home') }} Home</a>
+    {% set camps = campaign_list() %}{% set cur = current_campaign|default(camps[0].id if camps else '') %}
+    <form class="camp" method="post" action="/campaign">
+      <label for="campaign">Campaign</label>
+      <select id="campaign" name="campaign" onchange="this.form.submit()">
+        {% for c in camps %}<option value="{{ c.id }}" {{ 'selected' if c.id == cur }}>{{ c.name }}</option>{% endfor %}
+      </select>
+      {% for c in camps if c.id == cur %}<div class="goal" title="{{ c.goal }}">{{ c.goal }}</div>
+      <div class="row"><a href="/plan">{% if c.stale %}<span class="stale">Plan out of date</span>{% else %}instruction.md{% endif %}</a><a href="/campaigns/new">+ New</a></div>{% endfor %}
+      <noscript><button class="btn small">Switch</button></noscript>
+    </form>
+    <a href="/" class="{{ 'on' if active == 'home' }}">{{ icon('kpi') }} KPIs</a>
     <a href="/calls" class="{{ 'on' if active == 'calls' }}">{{ icon('calls') }} Calls</a>
+    <a href="/insights" class="{{ 'on' if active == 'insights' }}">{{ icon('bulb') }} Insights</a>
+    <a href="/issues" class="{{ 'on' if active == 'issues' }}">{{ icon('issues') }} Issues{% set n_open = open_issue_count(cur) %}{% if n_open %}<span class="nav-badge">{{ n_open }}</span>{% endif %}</a>
     <a href="/upload" class="{{ 'on' if active == 'upload' }}">{{ icon('upload') }} Upload</a>
-    <a href="/issues" class="{{ 'on' if active == 'issues' }}">{{ icon('issues') }} Issues{% set n_open = open_issue_count() %}{% if n_open %}<span class="nav-badge">{{ n_open }}</span>{% endif %}</a>
-    <a href="/reactions" class="{{ 'on' if active == 'reactions' }}">{{ icon('tree') }} Reactions</a>
-    <a href="/checklists" class="{{ 'on' if active == 'checklists' }}">{{ icon('list') }} Call plans</a>
+    <a href="/plan" class="{{ 'on' if active == 'plan' }}">{{ icon('list') }} Call plan</a>
     <div class="spacer"></div>
     <div class="foot">Reads calls only.<br>Never changes the agent.</div>
   </nav>

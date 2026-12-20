@@ -288,7 +288,7 @@ class AIIssues(BaseModel):
 AI_SYSTEM = """\
 You turn automatic call-review findings into an issue list for the team that runs \
 an AI voice agent for Jeffi Stores (calls to small shop owners in Chennai, in \
-Tamil/Tanglish, offering a free website).
+Tamil/Tanglish). The campaign's goal is given first.
 
 You get findings, each with a signature string, how many calls it appears in, and \
 example lines. Merge findings that share one root cause into one issue (list all \

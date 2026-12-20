@@ -131,7 +131,7 @@ class StageNode(BaseModel):
 
 
 class ReactionTree(BaseModel):
-    call_type: str
+    campaign: str
     calls: int
     source: str                       # "llm" if Claude wrote the summaries, else "keywords"
     stages: list[StageNode]
@@ -149,7 +149,7 @@ class _InsightOutput(BaseModel):
 
 
 def build_tree(reports: list[Report], cl: Checklist, summarize: bool = True) -> ReactionTree:
-    reports = [r for r in reports if r.call_type == cl.call_type]
+    reports = [r for r in reports if r.campaign == cl.campaign]
     labels = all_labels(cl)
     stages: list[StageNode] = []
     for s in cl.stages:
@@ -181,14 +181,14 @@ def build_tree(reports: list[Report], cl: Checklist, summarize: bool = True) -> 
             summary=_fallback_summary(s.name, len(reached), len(reports), nodes),
             reactions=nodes, questions=_fallback_questions(nodes)))
 
-    tree = ReactionTree(call_type=cl.call_type, calls=len(reports), source="keywords", stages=stages)
+    tree = ReactionTree(campaign=cl.campaign, calls=len(reports), source="keywords", stages=stages)
     if summarize and reports:
         _add_llm_insights(tree, cl)
     return tree
 
 
 def _as_call(rep: Report) -> Call:
-    return Call(call_id=rep.call_id, call_type=rep.call_type, turns=rep.turns)
+    return Call(call_id=rep.call_id, campaign=rep.campaign, turns=rep.turns)
 
 
 def _fallback_summary(name: str, reached: int, total: int, nodes: list[ReactionNode]) -> str:
@@ -218,8 +218,8 @@ def _fallback_questions(nodes: list[ReactionNode]) -> list[QuestionGroup]:
 
 INSIGHT_SYSTEM = """\
 You analyse how small shop owners in Chennai react to calls from an AI voice \
-agent for Jeffi Stores (an e-commerce platform offering them a free website). \
-Calls are in Tamil/Tanglish, written in English letters.
+agent for Jeffi Stores (an e-commerce platform). The campaign goal is given \
+first. Calls are in Tamil/Tanglish, written in English letters.
 
 You get, for each stage of the call, what customers said, grouped by reaction \
 type, with English translations where available. For each stage:
@@ -237,7 +237,7 @@ def _add_llm_insights(tree: ReactionTree, cl: Checklist) -> None:
 
     from . import llm
 
-    lines = []
+    lines = [f"Campaign goal: {cl.goal}"]
     for st in tree.stages:
         if not st.reactions:
             continue
@@ -247,12 +247,12 @@ def _add_llm_insights(tree: ReactionTree, cl: Checklist) -> None:
             for u in n.items:
                 tr = f" = {u.translation}" if u.translation else ""
                 lines.append(f"    [{u.call_id}] {'Q ' if u.is_question else ''}{u.text}{tr}")
-    if not lines:
+    if len(lines) == 1:
         return
     try:
         out = llm._cached_parse("insights", INSIGHT_SYSTEM, "\n".join(lines), _InsightOutput, effort="medium")
     except anthropic.APIError as e:
-        tree.warning = f"Summaries are basic counts because Claude is unavailable: {getattr(e, 'message', e)}"
+        tree.warning = f"Summaries are basic counts because Claude is unavailable ({llm.why_unavailable(e)})."
         return
     by_id = {s.stage_id: s for s in out.stages}
     for st in tree.stages:

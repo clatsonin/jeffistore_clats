@@ -9,11 +9,23 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 Speaker = Literal["agent", "customer"]
-CallType = Literal["first_call", "follow_up", "conversion"]
 Severity = Literal["low", "medium", "high"]
+
+# Every call belongs to a campaign (a folder in campaigns/ with an instruction.md and
+# the call plan made from it). Older files said "call_type": "first_call" instead.
+DEFAULT_CAMPAIGN = "website_proposal"
+LEGACY_CAMPAIGNS = {"first_call": DEFAULT_CAMPAIGN}
+
+
+def _legacy_campaign(data):
+    if isinstance(data, dict) and "campaign" not in data and "call_type" in data:
+        data = dict(data)
+        old = data.pop("call_type")
+        data["campaign"] = LEGACY_CAMPAIGNS.get(old, old)
+    return data
 
 
 # ---------------------------------------------------------------- input
@@ -33,10 +45,12 @@ class AudioRef(BaseModel):
 
 class Call(BaseModel):
     call_id: str
-    call_type: CallType = "first_call"
+    campaign: str = DEFAULT_CAMPAIGN
     language: str = "ta-en-romanized"
     audio: Optional[AudioRef] = None
     turns: list[Turn]
+
+    _legacy = model_validator(mode="before")(_legacy_campaign)
 
 
 # ---------------------------------------------------------------- audio metrics
@@ -212,7 +226,7 @@ class CustomerReaction(BaseModel):
 
 class Report(BaseModel):
     call_id: str
-    call_type: CallType
+    campaign: str = DEFAULT_CAMPAIGN
     score: float                  # 0..100, weighted by checklist
     summary: str
     checks: list[CheckResult]
@@ -227,3 +241,5 @@ class Report(BaseModel):
     versions: dict[str, str]      # checklist / prompt / model versions that produced this
     warnings: list[str] = []      # e.g. "LLM judge unavailable: ..." (report is partial)
     created_at: str
+
+    _legacy = model_validator(mode="before")(_legacy_campaign)
