@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% import "_issue_macros.html" as im %}
+{% block head %}
+{{ im.styles() }}
+<style>
+  .hello { text-align: center; margin: 56px 0 30px; }
+  .hello h1 { font-size: 54px; letter-spacing: -.02em; font-weight: 600; }
+  .hello p { margin: 10px 0 0; font-size: 19px; color: #c9cce0; }
+  .hello p a { color: var(--ink); text-decoration: underline; text-underline-offset: 5px; }
+  .center { max-width: 1060px; margin: 0 auto; }
+  .drop { position: relative; display: block; background: rgba(18,20,42,.75); border: 1px solid var(--line-2); border-radius: 26px; padding: 26px 30px; min-height: 170px; cursor: pointer; transition: border-color .15s, background .15s; }
+  .drop:hover, .drop.over { border-color: var(--accent); background: rgba(26,29,54,.85); }
+  .drop .ph { font-size: 20px; color: var(--muted); }
+  .drop .sub { font-size: 14px; color: var(--faint); margin-top: 6px; }
+  .drop .send { position: absolute; right: 18px; bottom: 18px; width: 54px; height: 54px; border-radius: 50%; background: var(--grad); display: grid; place-items: center; color: #fff; box-shadow: 0 8px 28px rgba(168,85,247,.35); }
+  .drop input { display: none; }
+  .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 22px; }
+  .card { display: flex; align-items: center; gap: 16px; background: rgba(18,20,42,.75); border: 1px solid var(--line-2); border-radius: 18px; padding: 18px 20px; color: var(--ink); }
+  .card:hover { border-color: var(--accent); text-decoration: none; }
+  .card b { font-size: 18px; font-weight: 600; display: block; }
+  .card span { color: var(--muted); }
+  .recent { margin-top: 34px; }
+  .iss { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 18px; align-items: center; padding: 11px 4px; border-bottom: 1px solid var(--line); color: var(--ink); }
+  .iss:last-child { border-bottom: 0; }
+  .iss:hover { text-decoration: none; background: rgba(255,255,255,.02); }
+  .iss .t { font-weight: 600; }
+  .iss .m { font-size: 13px; color: var(--muted); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 2px; }
+  @media (max-width: 800px) { .cards { grid-template-columns: 1fr; } .hello h1 { font-size: 38px; } }
+</style>
+{% endblock %}
+{% block body %}
+<div class="hello">
+  <h1>{{ greeting }}, <span class="grad-text">Jeffi team</span></h1>
+  <p>{% if n %}{{ n }} call{{ 's' if n != 1 }} analysed{% if attention %} · <a href="/calls">{{ attention|length }} need{{ 's' if attention|length == 1 }} attention</a>{% endif %}{% if open_issues %} · <a href="/issues">{{ open_issues|length }} open issue{{ 's' if open_issues|length != 1 }}</a>{% endif %}.{% else %}No calls yet. Drop your first recording below.{% endif %}</p>
+</div>
+
+<div class="center">
+  <form class="drop" id="drop" action="/upload" method="post" enctype="multipart/form-data">
+    <input type="file" name="files" id="drop-files" multiple accept=".wav,.mp3,.flac,.ogg,.txt,.json">
+    <input type="hidden" name="call_type" value="first_call">
+    <input type="hidden" name="agent_channel" value="left">
+    <div class="ph" id="drop-ph">Drop a call recording or transcript here, or click to choose</div>
+    <div class="sub">WAV, MP3, FLAC or OGG (stereo: agent left, customer right) · transcript .txt or .json · several calls at once are fine. <a href="/upload" onclick="event.stopPropagation()">More options</a></div>
+    <div class="send"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg></div>
+  </form>
+
+  <div class="cards">
+    <a class="card" href="/calls">
+      <div class="icon-tile" style="background:rgba(253,176,34,.14);color:var(--medium)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg></div>
+      <div><b>{% if attention %}Review {{ attention|length }} call{{ 's' if attention|length != 1 }} that need attention{% else %}Review calls{% endif %}</b><span>Scores, flags and fixes for every call</span></div>
+    </a>
+    <a class="card" href="/reactions">
+      <div class="icon-tile" style="background:rgba(52,211,160,.14);color:var(--customer)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v6M12 9v6"/><path d="M5 21v-4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4"/><circle cx="12" cy="4" r="1.5"/></svg></div>
+      <div><b>How are customers reacting?</b><span>Each stage, the ways people respond and ask</span></div>
+    </a>
+    <a class="card" href="/issues">
+      <div class="icon-tile" style="background:var(--high-bg);color:var(--high)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg></div>
+      <div><b>{% if n_new %}{{ n_new }} new problem{{ 's' if n_new != 1 }} found{% elif open_issues %}Work through {{ open_issues|length }} open issue{{ 's' if open_issues|length != 1 }}{% else %}Issues{% endif %}</b><span>{% if stage_issue %}Most often in {{ stage_issue[0][0] }}{% if flag_kind %} · top flag: {{ flag_kind[0][0]|lower }}{% endif %}{% else %}Track problems until the fix is verified{% endif %}</span></div>
+    </a>
+    <a class="card" href="/checklists">
+      <div class="icon-tile" style="background:var(--accent-bg);color:var(--accent)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/></svg></div>
+      <div><b>The call plan</b><span>Stages, checks and reaction types we score against</span></div>
+    </a>
+  </div>
+
+  <div class="recent">
+    {% include "_jobs.html" %}
+    {% if open_issues %}
+    <div class="panel">
+      <div style="display:flex;align-items:center"><h2 style="margin:0">Open issues</h2><a href="/issues" style="margin-left:auto;font-size:14px">All issues →</a></div>
+      {% for i in open_issues[:5] %}
+      <a class="iss" href="/issues/{{ i.id }}">
+        <div style="min-width:0"><div class="t">{{ i.title }}</div>
+          <div class="m"><span class="pill sev-{{ i.severity }}">{{ i.severity }}</span>
+            {% if i.signatures %}in {{ i.calls_affected }}/{{ i.calls_total }} calls{% endif %}
+            {% if i.tasks %}· {{ i.tasks|selectattr('done')|list|length }}/{{ i.tasks|length }} steps{% endif %}
+            {{ im.verify_badge(i) }}</div></div>
+        {{ im.steps(i) }}
+      </a>
+      {% endfor %}
+    </div>
+    {% elif n_new %}
+    <div class="panel" style="display:flex;align-items:center;gap:14px">
+      <div><h2 style="margin:0">{{ n_new }} problem{{ 's' if n_new != 1 }} found, none tracked yet</h2><span class="muted" style="font-size:14px">Turn them into issues and work through them until new calls are clean.</span></div>
+      <a class="btn primary" href="/issues" style="margin-left:auto">Review problems</a>
+    </div>
+    {% endif %}
+    {% if reports %}
+    <div class="panel">
+      <div style="display:flex;align-items:center"><h2 style="margin:0">Recent calls</h2><a href="/calls" style="margin-left:auto;font-size:14px">All calls →</a></div>
+      <table style="margin-top:6px">
+        <tbody>
+        {% for r in reports %}
+        {% set cls = 's-good' if r.score >= 75 else ('s-mid' if r.score >= 50 else 's-bad') %}
+        <tr>
+          <td><a href="/calls/{{ r.call_id }}">{{ r.call_id }}</a></td>
+          <td class="muted">{{ r.call_type.replace('_', ' ') }}</td>
+          <td class="score {{ cls }}">{{ r.score|round|int }}</td>
+          <td class="muted">{{ r.summary|truncate(90) }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<script>
+  // Click or drag files onto the box: submit straight away as first-call uploads.
+  const drop = document.getElementById("drop"), input = document.getElementById("drop-files");
+  drop.addEventListener("click", (e) => { if (e.target.tagName !== "A") input.click(); });
+  input.addEventListener("change", () => { if (input.files.length) { document.getElementById("drop-ph").textContent = "Uploading " + input.files.length + " file(s)…"; drop.submit(); } });
+  for (const ev of ["dragenter", "dragover"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); });
+  for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); });
+  drop.addEventListener("drop", (e) => { input.files = e.dataTransfer.files; input.dispatchEvent(new Event("change")); });
+</script>
+{% endblock %}

@@ -1,0 +1,38 @@
+{# Running/finished analysis jobs. Polls /api/jobs and reloads the page when one finishes. #}
+<div class="panel jobs" id="jobs" {% if not jobs %}hidden{% endif %}>
+  <h2>Analysing</h2>
+  <div id="job-rows">
+  {% for j in jobs %}
+    <div class="job"><span class="dot {{ j.status }}"></span><b>{{ j.call_id }}</b>
+      <span class="muted">{{ j.error or (j.log[-1] if j.log else j.status) }}</span>
+      {% if j.status == 'done' %}<a href="/calls/{{ j.call_id }}" style="margin-left:auto">Open →</a>{% endif %}</div>
+  {% endfor %}
+  </div>
+</div>
+<style>
+  .job { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .job:last-child { border-bottom: 0; }
+  .job .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--faint); }
+  .dot.running { background: var(--accent); box-shadow: 0 0 0 4px var(--accent-bg); animation: pulse 1.2s infinite; }
+  .dot.done { background: var(--pass); } .dot.failed { background: var(--fail); }
+  @keyframes pulse { 50% { opacity: .4; } }
+</style>
+<script>
+(() => {
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  let pending = {{ jobs|selectattr('status', 'in', ['queued', 'running'])|list|length }};
+  if (!pending) return;
+  const tick = async () => {
+    const list = await (await fetch("/api/jobs")).json();
+    document.getElementById("job-rows").innerHTML = list.map((j) =>
+      `<div class="job"><span class="dot ${j.status}"></span><b>${esc(j.call_id)}</b>
+       <span class="muted">${esc(j.error || j.last || j.status)}</span>
+       ${j.status === "done" ? `<a href="/calls/${esc(j.call_id)}" style="margin-left:auto">Open →</a>` : ""}</div>`).join("");
+    const still = list.filter((j) => j.status === "queued" || j.status === "running").length;
+    if (still < pending) return location.reload();   // a job finished: refresh the lists
+    setTimeout(tick, 1500);
+  };
+  setTimeout(tick, 1500);
+})();
+</script>

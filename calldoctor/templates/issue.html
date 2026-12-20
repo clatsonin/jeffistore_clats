@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% import "_issue_macros.html" as im %}
+{% block title %}#{{ i.id }} {{ i.title }} · Call Doctor{% endblock %}
+{% block head %}
+{{ im.styles() }}
+<style>
+  .igrid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; }
+  .isteps.big .istep { font-size: 12px; padding-top: 8px; border-top-width: 4px; }
+  textarea, select, input[type=text], input[type=number] { width: 100%; background: var(--panel-2); color: var(--ink); border: 1px solid var(--line-2); border-radius: 10px; padding: 9px 12px; font: 14px "Outfit", system-ui; }
+  textarea:focus, select:focus, input:focus { outline: 0; border-color: var(--accent); }
+  input.title { font-size: 22px; font-weight: 700; background: none; border-color: transparent; padding: 4px 6px; margin-left: -6px; }
+  input.title:hover { border-color: var(--line-2); }
+  label.f { display: block; font-size: 13px; font-weight: 600; color: var(--muted); margin: 14px 0 5px; }
+  .task { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+  .task form { margin: 0; }
+  .task .box { width: 20px; height: 20px; border-radius: 6px; border: 2px solid var(--line-2); background: none; cursor: pointer; display: grid; place-items: center; color: #fff; padding: 0; }
+  .task .box.on { background: var(--grad); border-color: transparent; }
+  .task .txt.on { text-decoration: line-through; color: var(--muted); }
+  .task .x { margin-left: auto; background: none; border: 0; color: var(--faint); cursor: pointer; font-size: 16px; }
+  .task .x:hover { color: var(--high); }
+  .ev-call { margin-top: 12px; }
+  .ev-call h3 { font-size: 15px; margin: 0 0 4px; }
+  .ev { display: grid; grid-template-columns: 64px 1fr; gap: 10px; padding: 6px 0; font-size: 14px; border-bottom: 1px dashed var(--line); }
+  .ev:last-child { border-bottom: 0; }
+  .ev .said { color: var(--ink); } .ev .why { color: var(--muted); font-size: 13px; }
+  .sigrow { display: flex; gap: 8px; align-items: center; padding: 6px 0; font-size: 14px; }
+  .sigrow form { margin: 0 0 0 auto; }
+  .verify { border-radius: 14px; padding: 14px; margin-top: 4px; background: var(--panel-2); font-size: 14px; }
+  .status-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .status-btns button.on { border-color: var(--accent); background: var(--accent-bg); }
+  @media (max-width: 1100px) { .igrid { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
+{% block body %}
+{% macro mmss(t) %}{{ (t // 60)|int }}:{{ '%02d' % (t % 60)|int }}{% endmacro %}
+<p style="margin:0 0 10px"><a href="/issues">← Issues</a></p>
+
+<div class="igrid">
+  <div>
+    <div class="panel">
+      <form method="post" action="/issues/{{ i.id }}/update" id="main">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="muted" style="font-size:18px">#{{ i.id }}</span>
+          <input class="title" type="text" name="title" value="{{ i.title }}" required>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;margin:4px 0 16px;flex-wrap:wrap">
+          <span class="pill sev-{{ i.severity }}">{{ i.severity }}</span>
+          <span class="muted" style="font-size:13px">{{ statuses[i.status] }}{% if i.stage %} · {{ stage_names.get(i.stage, i.stage) }}{% endif %} · <span class="src">{{ {'auto': 'found by Call Doctor', 'ai': 'written by Claude', 'manual': 'added by hand'}[i.source] }}</span></span>
+          {{ im.verify_badge(i) }}
+        </div>
+        <div class="isteps big">{% for label in ['Found', 'Fix planned', 'Fix shipped', 'Verified'] %}
+          <span class="istep {{ 'done' if loop.index0 <= i.step }} {{ 'back' if i.verification == 'back' and loop.index0 == 3 }}">{{ label }}</span>{% endfor %}</div>
+
+        <label class="f">What's happening</label>
+        <textarea name="description" rows="3">{{ i.description }}</textarea>
+        <label class="f">Planned fix (what to change in the agent)</label>
+        <textarea name="fix" rows="3" placeholder="e.g. Change the opening line to: Vanakkam sir, naan Priya, Jeffi Stores-la irundhu...">{{ i.fix }}</textarea>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+          <div><label class="f">Severity</label><select name="severity">{% for s in ['high', 'medium', 'low'] %}<option value="{{ s }}" {{ 'selected' if s == i.severity }}>{{ s|capitalize }}</option>{% endfor %}</select></div>
+          <div><label class="f">Stage</label><select name="stage"><option value="">Whole call</option>{% for sid, name in stage_names.items() %}<option value="{{ sid }}" {{ 'selected' if sid == i.stage }}>{{ name }}</option>{% endfor %}</select></div>
+        </div>
+        <button class="btn primary" style="margin-top:14px">Save</button>
+      </form>
+    </div>
+
+    <div class="panel" id="steps">
+      <h2>Steps to complete it <span class="muted" style="font-weight:500;font-size:14px">{{ i.tasks|selectattr('done')|list|length }}/{{ i.tasks|length }}</span></h2>
+      {% for t in i.tasks %}
+      <div class="task">
+        <form method="post" action="/issues/{{ i.id }}/tasks"><input type="hidden" name="action" value="toggle"><input type="hidden" name="index" value="{{ loop.index0 }}">
+          <button class="box {{ 'on' if t.done }}" title="Mark {{ 'not ' if t.done }}done">{{ '✓' if t.done }}</button></form>
+        <span class="txt {{ 'on' if t.done }}">{{ t.text }}</span>
+        <form method="post" action="/issues/{{ i.id }}/tasks" style="margin-left:auto"><input type="hidden" name="action" value="remove"><input type="hidden" name="index" value="{{ loop.index0 }}"><button class="x" title="Remove step">×</button></form>
+      </div>
+      {% endfor %}
+      <form method="post" action="/issues/{{ i.id }}/tasks" style="display:flex;gap:8px;margin-top:10px">
+        <input type="hidden" name="action" value="add">
+        <input type="text" name="text" placeholder="Add a step, e.g. Update the system prompt, ask teammate to deploy">
+        <button class="btn">Add</button>
+      </form>
+    </div>
+
+    <div class="panel">
+      <h2>Where it happens <span class="muted" style="font-weight:500;font-size:14px">{% if i.signatures %}{{ i.calls_affected }} of {{ i.calls_total }} calls{% endif %}</span></h2>
+      {% if not i.signatures %}<p class="muted">This issue isn't linked to a detection rule, so Call Doctor can't find it in calls. Add one below.</p>
+      {% elif not by_call %}<p class="muted">Not found in any analysed call right now.</p>{% endif %}
+      {% for call_id, evs in by_call.items() %}
+      <div class="ev-call">
+        <h3><a href="/calls/{{ call_id }}">{{ call_id }}</a>{% if call_id in i.recurring_after %} <span class="vbadge back">after the fix</span>{% endif %}</h3>
+        {% for e in evs %}
+        <div class="ev">
+          <a href="/calls/{{ call_id }}?t={{ e.start }}">▶ {{ mmss(e.start) }}</a>
+          <div>{% if e.text %}<div class="said">“{{ e.text|truncate(160) }}”</div>{% endif %}<div class="why">{{ e.turn_id or '' }} {{ e.note }}</div></div>
+        </div>
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div>
+    <div class="panel">
+      <h2>Status</h2>
+      <div class="status-btns">
+        {% for key, label in statuses.items() %}
+        <form method="post" action="/issues/{{ i.id }}/update" style="margin:0"><input type="hidden" name="status" value="{{ key }}">
+          <button class="btn {{ 'on' if key == i.status }}" style="width:100%;justify-content:center">{{ label }}</button></form>
+        {% endfor %}
+      </div>
+      <div class="verify">
+        {% if i.verification == 'untracked' %}
+          Link a detection rule to let Call Doctor check the fix for you.
+        {% elif not i.shipped_at %}
+          When the change is live on the agent, press <b>Fix shipped</b>. Calls analysed after that are checked for this problem.
+        {% else %}
+          Fix shipped {{ i.shipped_at[:16].replace('T', ' ') }} UTC.<br>
+          {% if i.verification == 'back' %}<b style="color:var(--high)">Still happening</b> in {{ i.recurring_after|join(', ') }}. Rework the fix and ship again.
+          {% elif i.verification == 'verified' %}<b style="color:var(--pass)">Verified.</b> {{ i.clean_after }} new calls without it.{% if i.status != 'done' %} You can mark it <b>Done</b>.{% endif %}
+          {% else %}{{ i.clean_after }} of {{ i.verify_calls }} clean calls so far{% if not i.calls_after %}: upload new calls to check{% endif %}.{% endif %}
+          <form method="post" action="/issues/{{ i.id }}/update" style="display:flex;gap:8px;align-items:center;margin-top:10px">
+            <span class="muted" style="font-size:13px;white-space:nowrap">Clean calls needed</span>
+            <input type="number" name="verify_calls" min="1" max="50" value="{{ i.verify_calls }}" style="width:80px">
+            <button class="btn small">Set</button></form>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="panel" id="detect">
+      <h2>Detection rules</h2>
+      {% for s in i.signatures %}
+      <div class="sigrow">{{ describe(s) }}
+        <form method="post" action="/issues/{{ i.id }}/signatures"><input type="hidden" name="action" value="remove"><input type="hidden" name="signature" value="{{ s }}"><button class="btn small" title="Remove rule">Remove</button></form></div>
+      {% endfor %}
+      {% if addable %}
+      <form method="post" action="/issues/{{ i.id }}/signatures" style="display:flex;gap:8px;margin-top:8px">
+        <input type="hidden" name="action" value="add">
+        <select name="signature">{% for s in addable %}<option value="{{ s }}">{{ describe(s) }}</option>{% endfor %}</select>
+        <button class="btn small">Add</button></form>
+      <p class="muted" style="font-size:12px;margin:6px 0 0">Merging rules: one issue can cover several related problems.</p>
+      {% endif %}
+    </div>
+
+    <form method="post" action="/issues/{{ i.id }}/delete" onsubmit="return confirm('Delete this issue? This cannot be undone.')">
+      <button class="btn small" style="color:var(--high)">Delete issue</button></form>
+  </div>
+</div>
+{% endblock %}

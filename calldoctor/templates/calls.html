@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Calls · Call Doctor{% endblock %}
+{% block head %}
+<style>
+  .bar { width: 90px; height: 6px; border-radius: 3px; background: var(--panel-3); overflow: hidden; display: inline-block; vertical-align: middle; margin-left: 8px; }
+  .bar i { display: block; height: 100%; border-radius: 3px; }
+  .flowmini { display: flex; flex-wrap: wrap; gap: 3px; }
+  .fm { width: 10px; height: 10px; border-radius: 3px; }
+  .fm.good { background: var(--pass); } .fm.problems { background: var(--medium); } .fm.missed { background: transparent; border: 1.5px dashed var(--high); }
+  .fm.not_needed { background: var(--panel-3); }
+  .hit { font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .hit mark { background: var(--accent-bg); color: var(--ink); border-radius: 3px; padding: 0 2px; }
+</style>
+{% endblock %}
+{% block body %}
+<div class="page-title">
+  <div><h1>Calls</h1><p>{% if q %}Results for “{{ q }}” in call names, transcripts and translations · <a href="/calls">clear</a>{% else %}Every analysed call, newest first.{% endif %}</p></div>
+  <a class="btn primary" href="/upload" style="margin-left:auto">Upload calls</a>
+</div>
+
+{% include "_jobs.html" %}
+
+<div class="panel">
+  {% if not rows %}
+    <div class="empty">{% if q %}Nothing matches “{{ q }}”.{% else %}No calls analysed yet. <a href="/upload">Upload a recording</a> or run <code>calldoctor analyze &lt;folder&gt;</code>.{% endif %}</div>
+  {% else %}
+  <table>
+    <thead><tr><th>Call</th><th>Type</th><th>Score</th><th>Stages</th><th>Flags</th><th>Length</th><th>Analysed</th><th></th></tr></thead>
+    <tbody>
+    {% for row in rows %}{% set r = row.r %}
+    {% set cls = 's-good' if r.score >= 75 else ('s-mid' if r.score >= 50 else 's-bad') %}
+    {% set color = 'var(--pass)' if r.score >= 75 else ('var(--medium)' if r.score >= 50 else 'var(--fail)') %}
+    <tr>
+      <td><a href="/calls/{{ r.call_id }}">{{ r.call_id }}</a>
+        {% if r.warnings %}<span class="pill sev-medium" title="{{ r.warnings|join(' ') }}">partial</span>{% endif %}
+        {% if row.hit %}<div class="hit">{{ row.hit|truncate(110) }}</div>{% endif %}</td>
+      <td class="muted">{{ r.call_type.replace('_', ' ') }}</td>
+      <td><span class="score {{ cls }}">{{ r.score|round|int }}</span><span class="bar"><i style="width:{{ r.score }}%;background:{{ color }}"></i></span></td>
+      <td>{% if r.plan %}<div class="flowmini">{% for s in r.plan.stages %}<span class="fm {{ s.status }}" title="{{ s.name }}: {{ s.status.replace('_', ' ') }}"></span>{% endfor %}</div>{% else %}<span class="muted">–</span>{% endif %}</td>
+      <td>{{ r.flags|length }}</td>
+      <td>{{ (r.audio.duration // 60)|int }}:{{ '%02d' % (r.audio.duration % 60)|int }}</td>
+      <td class="muted">{{ r.created_at[:16].replace('T', ' ') }}</td>
+      <td><form method="post" action="/calls/{{ r.call_id }}/reanalyze" style="margin:0"><button class="btn small" title="Run the analysis again (after adding credits or editing the call plan)">Re-analyse</button></form></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted" style="font-size:13px;margin:12px 0 0">Stage squares, in plan order: <span class="fm good" style="display:inline-block"></span> done well · <span class="fm problems" style="display:inline-block"></span> problems · <span class="fm missed" style="display:inline-block"></span> missed · <span class="fm not_needed" style="display:inline-block"></span> not needed</p>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,56 @@
+# A middling first call. Good intro and a natural tone, but:
+#   - pitches the free website in the very first turn, before asking about the shop
+#   - t3: one long run-on turn             -> llm: too_long
+#   - t5: slow reply (2.3 s)               -> audio: slow_reply
+#   - t8: 4.2 s silence before the customer answers -> audio: long_silence
+#   - t9: talks over the customer (0.8 s) and pushes past her objection
+#                                          -> audio: interruption, llm: ignored_customer
+#   - ends with a clear callback time, not a yes/no
+call_id: fc_mixed
+call_type: first_call
+lead_in: 0.5
+turns:
+  - speaker: agent
+    gap: 0.0
+    roman: "Vanakkam ma'am, naan Priya, Jeffi Stores la irundhu. Ungalukku oru free website pathi sollalaam nu call panninen."
+    tamil: "வணக்கம் மேடம், நான் ப்ரியா, ஜெஃபி ஸ்டோர்ஸ்ல இருந்து. உங்களுக்கு ஒரு ஃப்ரீ வெப்சைட் பத்தி சொல்லலாம்னு கால் பண்ணேன்."
+  - speaker: customer
+    gap: 0.6
+    roman: "Website-a? Enakku edhukku?"
+    tamil: "வெப்சைட்டா? எனக்கு எதுக்கு?"
+  - speaker: agent
+    gap: 0.7
+    roman: "Ma'am, ippo neraya customers Google la thedi thaan kadaikku varaanga. Unga kadaikku oru website irundha, unga products, timings, address, phone number ellame online la theriyum, customers WhatsApp la direct-a order pannalaam, neenga offers kooda podalaam, adhu mattum illaama ellame free thaan."
+    tamil: "மேடம், இப்போ நிறைய கஸ்டமர்ஸ் கூகுள்ல தேடி தான் கடைக்கு வராங்க. உங்க கடைக்கு ஒரு வெப்சைட் இருந்தா, உங்க ப்ராடக்ட்ஸ், டைமிங்ஸ், அட்ரஸ், ஃபோன் நம்பர் எல்லாமே ஆன்லைன்ல தெரியும், கஸ்டமர்ஸ் வாட்ஸ்அப்ல டைரக்டா ஆர்டர் பண்ணலாம், நீங்க ஆஃபர்ஸ் கூட போடலாம், அது மட்டும் இல்லாம எல்லாமே ஃப்ரீ தான்."
+  - speaker: customer
+    gap: 0.6
+    roman: "Sari, en kadai saree kadai. Adhukku use aaguma?"
+    tamil: "சரி, என் கடை சேலை கடை. அதுக்கு யூஸ் ஆகுமா?"
+  - speaker: agent
+    gap: 2.3
+    roman: "Kandippa ma'am! Saree designs photos ellam podalaam. Evlo naala kadai nadathureenga?"
+    tamil: "கண்டிப்பா மேடம்! சேலை டிசைன்ஸ் ஃபோட்டோஸ் எல்லாம் போடலாம். எவ்ளோ நாளா கடை நடத்துறீங்க?"
+  - speaker: customer
+    gap: 0.6
+    roman: "Pathu varusham. Aana idhukku evlo panam aagum?"
+    tamil: "பத்து வருஷம். ஆனா இதுக்கு எவ்ளோ பணம் ஆகும்?"
+  - speaker: agent
+    gap: 0.7
+    roman: "Website ready panradhu free ma'am. Apram venumna plans irukku, adha apram pesalaam. Ready pannatuma?"
+    tamil: "வெப்சைட் ரெடி பண்றது ஃப்ரீ மேடம். அப்புறம் வேணும்னா ப்ளான்ஸ் இருக்கு, அத அப்புறம் பேசலாம். ரெடி பண்ணட்டுமா?"
+  - speaker: customer
+    gap: 4.2
+    roman: "Mm... en paiyan kitta kettutu solren."
+    tamil: "ம்ம்... என் பையன் கிட்ட கேட்டுட்டு சொல்றேன்."
+  - speaker: agent
+    gap: -0.8
+    roman: "Ma'am, adhukku avasiyam illa, naan ippove ready panniduren!"
+    tamil: "மேடம், அதுக்கு அவசியம் இல்ல, நான் இப்போவே ரெடி பண்ணிடுறேன்!"
+  - speaker: customer
+    gap: 0.5
+    roman: "Illa illa, avan kitta kekkanum. Naalaikku koopdunga."
+    tamil: "இல்ல இல்ல, அவன் கிட்ட கேக்கணும். நாளைக்கு கூப்டுங்க."
+  - speaker: agent
+    gap: 0.7
+    roman: "Sari ma'am, naalaikku saayangaalam aaru mani-ku koopdaren. Nandri!"
+    tamil: "சரி மேடம், நாளைக்கு சாயங்காலம் ஆறு மணிக்கு கூப்டறேன். நன்றி!"

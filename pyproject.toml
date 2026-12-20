@@ -1,0 +1,26 @@
+[project]
+name = "calldoctor"
+version = "0.1.0"
+description = "Finds where and why a voice-agent call went wrong."
+requires-python = ">=3.10"
+dependencies = [
+  "anthropic>=2.23",
+  "pydantic>=2.10",
+  "pyyaml",
+  "numpy",
+  "soundfile",
+  "fastapi",
+  "uvicorn",
+  "jinja2",
+  "python-multipart",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "edge-tts"]
+
+[project.scripts]
+calldoctor = "calldoctor.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

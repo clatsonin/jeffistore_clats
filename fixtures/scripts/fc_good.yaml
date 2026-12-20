@@ -1,0 +1,50 @@
+# A good first call: intro in the first seconds, asks about the shop before
+# pitching, handles the price question, gets a clear yes. No planted faults.
+call_id: fc_good
+call_type: first_call
+lead_in: 0.6            # seconds of silence before the first turn
+turns:
+  - speaker: agent
+    gap: 0.0
+    roman: "Vanakkam sir! Naan Priya, Jeffi Stores la irundhu pesuren. Oru rendu nimisham pesalaama?"
+    tamil: "வணக்கம் சார்! நான் ப்ரியா, ஜெஃபி ஸ்டோர்ஸ்ல இருந்து பேசுறேன். ஒரு ரெண்டு நிமிஷம் பேசலாமா?"
+  - speaker: customer
+    gap: 0.6
+    roman: "Haan, sollunga ma."
+    tamil: "ஆங், சொல்லுங்கம்மா."
+  - speaker: agent
+    gap: 0.7
+    roman: "Thanks sir. Unga kadai enna kadai sir? Evlo naala nadathureenga?"
+    tamil: "தேங்க்ஸ் சார். உங்க கடை என்ன கடை சார்? எவ்ளோ நாளா நடத்துறீங்க?"
+  - speaker: customer
+    gap: 0.6
+    roman: "Mobile accessories kadai, Velachery la. Anju varusham aachu."
+    tamil: "மொபைல் அக்சஸரீஸ் கடை, வேளச்சேரில. அஞ்சு வருஷம் ஆச்சு."
+  - speaker: agent
+    gap: 0.8
+    roman: "Super sir! Customers ellam phone la kooda unga kitta order pannuvaangala?"
+    tamil: "சூப்பர் சார்! கஸ்டமர்ஸ் எல்லாம் ஃபோன்ல கூட உங்க கிட்ட ஆர்டர் பண்ணுவாங்களா?"
+  - speaker: customer
+    gap: 0.5
+    roman: "Konjam per WhatsApp la kekkuraanga. Aana website ellam illa."
+    tamil: "கொஞ்சம் பேர் வாட்ஸ்அப்ல கேக்குறாங்க. ஆனா வெப்சைட் எல்லாம் இல்ல."
+  - speaker: agent
+    gap: 0.7
+    roman: "Adhukku thaan sir call panninen. Jeffi Stores la unga kadaikku oru website free-a ready panni tharom. Neenga edhuvum pannanum nu illa."
+    tamil: "அதுக்கு தான் சார் கால் பண்ணேன். ஜெஃபி ஸ்டோர்ஸ்ல உங்க கடைக்கு ஒரு வெப்சைட் ஃப்ரீயா ரெடி பண்ணி தரோம். நீங்க எதுவும் பண்ணணும்னு இல்ல."
+  - speaker: customer
+    gap: 0.6
+    roman: "Free-a? Apram ethavadhu charge pannuveengala?"
+    tamil: "ஃப்ரீயா? அப்புறம் ஏதாவது சார்ஜ் பண்ணுவீங்களா?"
+  - speaker: agent
+    gap: 0.6
+    roman: "Website panradhu full free sir. Pudichaa mattum apram plans paththi pesalaam. Ready pannatuma?"
+    tamil: "வெப்சைட் பண்றது ஃபுல் ஃப்ரீ சார். புடிச்சா மட்டும் அப்புறம் ப்ளான்ஸ் பத்தி பேசலாம். ரெடி பண்ணட்டுமா?"
+  - speaker: customer
+    gap: 0.7
+    roman: "Sari, pannunga. Paakalaam."
+    tamil: "சரி, பண்ணுங்க. பாக்கலாம்."
+  - speaker: agent
+    gap: 0.6
+    roman: "Romba nandri sir! Rendu naal la WhatsApp la link anupparen. Nalla naal sir!"
+    tamil: "ரொம்ப நன்றி சார்! ரெண்டு நாள்ல வாட்ஸ்அப்ல லிங்க் அனுப்பறேன். நல்ல நாள் சார்!"

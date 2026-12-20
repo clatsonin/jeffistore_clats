@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Call Doctor{% endblock %}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  /* Dark theme in the Jeffi Controller style: near-black navy, purple glow, rounded cards. */
+  :root {
+    color-scheme: dark;
+    --bg: #0b0c18; --side: #090a14; --panel: #12142a; --panel-2: #1a1d36; --panel-3: #232744;
+    --line: #262a48; --line-2: #343963;
+    --ink: #eceef8; --muted: #8d92b3; --faint: #5d6285;
+    --accent: #a78bfa; --accent-2: #e879f9;
+    --grad: linear-gradient(135deg, #8b5cf6, #c026d3);
+    --grad-text: linear-gradient(90deg, #c7b3ff, #f3a4c9 60%, #f7b994);
+    --agent: #7aa2ff; --customer: #34d3a0;
+    --high: #f97066; --medium: #fdb022; --low: #8d92b3; --pass: #32d583; --fail: #f97066;
+    --high-bg: rgba(249,112,102,.14); --medium-bg: rgba(253,176,34,.14); --low-bg: rgba(141,146,179,.14);
+    --pass-bg: rgba(50,213,131,.14); --accent-bg: rgba(167,139,250,.14);
+    --radius: 16px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; font: 15px/1.5 "Outfit", system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { background: var(--panel-2); padding: 1px 6px; border-radius: 6px; font-size: 13px; }
+  ::selection { background: rgba(167,139,250,.35); }
+
+  /* shell */
+  .shell { display: grid; grid-template-columns: 260px 1fr; grid-template-rows: 64px 1fr; min-height: 100vh; }
+  .brand { grid-row: 1; background: var(--side); display: flex; align-items: center; gap: 12px; padding: 0 22px; font-weight: 700; font-size: 19px; border-bottom: 1px solid var(--line); }
+  .brand a { color: var(--ink); } .brand a:hover { text-decoration: none; }
+  .brand svg { color: var(--muted); }
+  .topbar { grid-row: 1; display: flex; align-items: center; gap: 16px; padding: 0 24px; background: var(--side); border-bottom: 1px solid var(--line); }
+  .search { flex: 0 1 640px; margin: 0 auto; display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; padding: 0 10px 0 14px; height: 42px; }
+  .search:focus-within { border-color: var(--accent); }
+  .search input { flex: 1; background: none; border: 0; outline: 0; color: var(--ink); font: inherit; }
+  .search input::placeholder { color: var(--muted); }
+  kbd { font: 600 12px "Outfit", system-ui; background: var(--panel-3); border: 1px solid var(--line-2); border-radius: 6px; padding: 1px 6px; color: var(--muted); }
+  .who-am-i { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+  .avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--panel-3); display: grid; place-items: center; font-weight: 700; color: var(--ink); }
+
+  nav.side { grid-row: 2; background: var(--side); padding: 18px 14px; display: flex; flex-direction: column; gap: 4px; border-right: 1px solid var(--line); }
+  nav.side a { display: flex; align-items: center; gap: 12px; color: var(--ink); padding: 11px 16px; border-radius: 12px; font-size: 16px; font-weight: 500; opacity: .85; }
+  nav.side a:hover { background: var(--panel); text-decoration: none; opacity: 1; }
+  nav.side a.on { background: var(--panel-3); opacity: 1; font-weight: 600; }
+  nav.side a svg { flex: none; color: var(--muted); } nav.side a.on svg { color: var(--ink); }
+  nav.side .spacer { flex: 1; }
+  nav.side .foot { border-top: 1px solid var(--line); padding-top: 10px; font-size: 12px; color: var(--faint); padding-left: 16px; }
+  .nav-badge { margin-left: auto; font-size: 11px; font-weight: 700; background: var(--accent-bg); color: var(--accent); border-radius: 999px; padding: 1px 8px; }
+
+  main { grid-row: 2; min-width: 0; padding: 28px 32px 80px;
+         background: radial-gradient(900px 520px at 75% -10%, rgba(124,58,237,.22), transparent 70%),
+                     radial-gradient(700px 500px at 100% 100%, rgba(192,38,211,.10), transparent 70%), var(--bg); }
+  .wrap { max-width: 1280px; margin: 0 auto; }
+
+  /* building blocks */
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; margin-bottom: 16px; }
+  h1 { font-size: 24px; margin: 0; font-weight: 700; } h2 { font-size: 17px; margin: 0 0 12px; font-weight: 600; }
+  .page-title { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+  .page-title p { margin: 2px 0 0; color: var(--muted); }
+  .muted { color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 11px 12px; border-bottom: 1px solid var(--line); }
+  tr:last-child td { border-bottom: 0; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+  tbody tr:hover td { background: rgba(255,255,255,.02); }
+  .score { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .s-good { color: var(--pass); } .s-mid { color: var(--medium); } .s-bad { color: var(--fail); }
+  .pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .sev-high { background: var(--high-bg); color: var(--high); }
+  .sev-medium { background: var(--medium-bg); color: var(--medium); }
+  .sev-low { background: var(--low-bg); color: #b4b8d4; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line-2); background: var(--panel-2); color: var(--ink); border-radius: 10px; padding: 8px 14px; font: 600 14px "Outfit", system-ui; cursor: pointer; }
+  .btn:hover { border-color: var(--accent); text-decoration: none; }
+  .btn.primary { background: var(--grad); border: 0; color: #fff; box-shadow: 0 6px 24px rgba(168,85,247,.25); }
+  .btn.primary:hover { filter: brightness(1.1); }
+  .btn.small { padding: 4px 10px; font-size: 13px; border-radius: 8px; }
+  .btn[disabled] { opacity: .5; cursor: default; }
+  .warn { background: var(--medium-bg); border: 1px solid rgba(253,176,34,.3); color: #fec84b; border-radius: 12px; padding: 9px 14px; margin-top: 12px; font-size: 14px; }
+  .note { background: var(--accent-bg); border: 1px solid rgba(167,139,250,.3); color: #d6caff; border-radius: 12px; padding: 9px 14px; font-size: 14px; }
+  .grad-text { background: var(--grad-text); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .icon-tile { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; flex: none; }
+  .empty { text-align: center; padding: 40px 20px; color: var(--muted); }
+
+  @media (max-width: 900px) {
+    .shell { grid-template-columns: 1fr; }
+    .shell { grid-template-rows: 64px auto 1fr; }
+    .brand { display: none; } nav.side { grid-row: 2; flex-direction: row; overflow-x: auto; padding: 8px; border-right: 0; border-bottom: 1px solid var(--line); }
+    nav.side a { font-size: 14px; padding: 8px 12px; white-space: nowrap; }
+    nav.side .spacer, nav.side .foot { display: none; } main { grid-row: 3; padding: 20px 16px 60px; }
+    .who-am-i span:first-child { display: none; }
+  }
+</style>
+{% block head %}{% endblock %}
+</head>
+<body>
+{% set icons = {
+  'home': '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  'calls': '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>',
+  'upload': '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
+  'tree': '<path d="M12 3v6"/><path d="M5 21v-4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4"/><path d="M12 9v6"/><circle cx="12" cy="4" r="1.5"/><circle cx="5" cy="21" r="1.5"/><circle cx="12" cy="21" r="1.5"/><circle cx="19" cy="21" r="1.5"/>',
+  'issues': '<circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/>',
+  'list': '<path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/>',
+} %}
+{% macro icon(name, size=20) %}<svg width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{{ icons[name]|safe }}</svg>{% endmacro %}
+{% set active = active|default('') %}
+<div class="shell">
+  <div class="brand">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18"/></svg>
+    <a href="/">Call Doctor</a>
+  </div>
+  <header class="topbar">
+    <form class="search" action="/calls" method="get" role="search">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--muted)"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="q" name="q" placeholder="Search calls, words customers said..." value="{{ q|default('') }}" autocomplete="off">
+      <kbd>Ctrl</kbd><kbd>K</kbd>
+    </form>
+    <div class="who-am-i"><span>Jeffi Stores · voice agent QA</span><span class="avatar">J</span></div>
+  </header>
+  <nav class="side">
+    <a href="/" class="{{ 'on' if active == 'home' }}">{{ icon('home') }} Home</a>
+    <a href="/calls" class="{{ 'on' if active == 'calls' }}">{{ icon('calls') }} Calls</a>
+    <a href="/upload" class="{{ 'on' if active == 'upload' }}">{{ icon('upload') }} Upload</a>
+    <a href="/issues" class="{{ 'on' if active == 'issues' }}">{{ icon('issues') }} Issues{% set n_open = open_issue_count() %}{% if n_open %}<span class="nav-badge">{{ n_open }}</span>{% endif %}</a>
+    <a href="/reactions" class="{{ 'on' if active == 'reactions' }}">{{ icon('tree') }} Reactions</a>
+    <a href="/checklists" class="{{ 'on' if active == 'checklists' }}">{{ icon('list') }} Call plans</a>
+    <div class="spacer"></div>
+    <div class="foot">Reads calls only.<br>Never changes the agent.</div>
+  </nav>
+  <main><div class="wrap">{% block body %}{% endblock %}</div></main>
+</div>
+<script>
+  // Ctrl+K / Cmd+K focuses the search box, like the Jeffi Controller.
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); document.getElementById("q").focus(); }
+  });
+</script>
+</body>
+</html>

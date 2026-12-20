@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}Upload · Call Doctor{% endblock %}
+{% block head %}
+<style>
+  .up { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+  .zone { border: 1.5px dashed var(--line-2); border-radius: 18px; padding: 34px 20px; text-align: center; cursor: pointer; background: var(--panel-2); transition: border-color .15s; }
+  .zone:hover, .zone.over { border-color: var(--accent); }
+  .zone b { font-size: 18px; display: block; }
+  .zone input { display: none; }
+  .picked { margin-top: 12px; }
+  .picked div { display: flex; gap: 10px; align-items: center; padding: 7px 10px; border-radius: 10px; background: var(--panel-2); margin-top: 6px; font-size: 14px; }
+  .picked .kind { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 1px 8px; border-radius: 999px; }
+  .kind.audio { background: rgba(122,162,255,.15); color: var(--agent); } .kind.text { background: rgba(52,211,160,.15); color: var(--customer); }
+  .kind.bad { background: var(--high-bg); color: var(--high); }
+  label.f { display: block; font-size: 13px; font-weight: 600; color: var(--muted); margin: 16px 0 6px; }
+  select, textarea, input[type=text] { width: 100%; background: var(--panel-2); color: var(--ink); border: 1px solid var(--line-2); border-radius: 10px; padding: 9px 12px; font: 14px "Outfit", system-ui; }
+  textarea { min-height: 170px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  select:focus, textarea:focus, input:focus { outline: 0; border-color: var(--accent); }
+  .radio { display: flex; gap: 8px; }
+  .radio label { flex: 1; display: flex; gap: 8px; align-items: center; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 12px; cursor: pointer; font-size: 14px; }
+  .radio input { accent-color: var(--accent); }
+  .help li { margin: 6px 0; } .help { padding-left: 18px; color: #c9cce0; font-size: 14px; }
+  .err { background: var(--high-bg); border: 1px solid rgba(249,112,102,.35); color: #fda29b; border-radius: 12px; padding: 10px 14px; margin-bottom: 16px; }
+  pre.fmt { background: var(--panel-2); border-radius: 10px; padding: 10px 12px; font-size: 12px; overflow-x: auto; margin: 6px 0 0; color: #c9cce0; }
+  @media (max-width: 1000px) { .up { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
+{% block body %}
+<div class="page-title"><div><h1>Upload calls</h1><p>Recordings, transcripts, or both. Each call is analysed in the background.</p></div></div>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+
+<form method="post" action="/upload" enctype="multipart/form-data" class="up" id="form">
+  <div class="panel">
+    <div class="zone" id="zone">
+      <input type="file" name="files" id="files" multiple accept=".wav,.mp3,.flac,.ogg,.txt,.json">
+      <b>Drop files here or click to choose</b>
+      <span class="muted">Recordings and transcripts with the same name become one call: <code>shop_42.wav</code> + <code>shop_42.txt</code></span>
+    </div>
+    <div class="picked" id="picked"></div>
+
+    <label class="f" for="pasted">…or paste a transcript (one call)</label>
+    <textarea name="pasted" id="pasted" placeholder="[00:00.5 - 00:06.0] Agent: Vanakkam sir, naan Jeffi Stores-la irundhu Priya pesuren...
+[00:06.4 - 00:07.5] Customer: Haan sollunga">{{ form.pasted or '' }}</textarea>
+
+    <div style="display:flex;gap:10px;margin-top:18px">
+      <button class="btn primary" id="go">Upload and analyse</button>
+      <span class="muted" style="align-self:center;font-size:13px" id="go-note"></span>
+    </div>
+  </div>
+
+  <div>
+    <div class="panel">
+      <h2>Options</h2>
+      <label class="f" for="call_type" style="margin-top:0">Call type</label>
+      <select name="call_type" id="call_type">
+        {% for t in call_types %}<option value="{{ t }}" {{ 'selected' if form.call_type == t }}>{{ t.replace('_', ' ') }}</option>{% endfor %}
+      </select>
+      <label class="f">Which channel is the agent? (stereo recordings)</label>
+      <div class="radio">
+        <label><input type="radio" name="agent_channel" value="left" {{ 'checked' if form.agent_channel != 'right' }}> Left</label>
+        <label><input type="radio" name="agent_channel" value="right" {{ 'checked' if form.agent_channel == 'right' }}> Right</label>
+      </div>
+      <label class="f" for="call_id">Call name (optional, one call)</label>
+      <input type="text" name="call_id" id="call_id" value="{{ form.call_id or '' }}" placeholder="from the file name">
+    </div>
+    <div class="panel">
+      <h2>What you get</h2>
+      <ul class="help">
+        <li><b>Recording + transcript:</b> the full report: timing, AI judge, stages, reactions, fixes.</li>
+        <li><b>Transcript only:</b> everything except measured audio (timings come from the transcript).</li>
+        <li><b>Recording only:</b> timing only (slow replies, talking over the customer, silences). Speech-to-text comes later.</li>
+      </ul>
+      <label class="f" style="margin-top:6px">Transcript .txt format</label>
+      <pre class="fmt">[mm:ss.s - mm:ss.s] Agent: text
+[mm:ss.s - mm:ss.s] Customer: text</pre>
+      <p class="muted" style="font-size:13px;margin:8px 0 0">Or <code>.json</code> in the call format from the README.</p>
+    </div>
+  </div>
+</form>
+
+<script>
+  const zone = document.getElementById("zone"), input = document.getElementById("files"), picked = document.getElementById("picked");
+  const AUDIO = ["wav", "mp3", "flac", "ogg"], TEXT = ["txt", "json"];
+  const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const show = () => {
+    picked.innerHTML = [...input.files].map((f) => {
+      const ext = f.name.split(".").pop().toLowerCase();
+      const kind = AUDIO.includes(ext) ? ["audio", "recording"] : TEXT.includes(ext) ? ["text", "transcript"] : ["bad", "not supported"];
+      return `<div><span class="kind ${kind[0]}">${kind[1]}</span>${esc(f.name)}<span class="muted" style="margin-left:auto">${(f.size / 1024).toFixed(0)} KB</span></div>`;
+    }).join("");
+  };
+  zone.onclick = () => input.click();
+  input.onchange = show;
+  for (const ev of ["dragenter", "dragover"]) zone.addEventListener(ev, (e) => { e.preventDefault(); zone.classList.add("over"); });
+  for (const ev of ["dragleave", "drop"]) zone.addEventListener(ev, (e) => { e.preventDefault(); zone.classList.remove("over"); });
+  zone.addEventListener("drop", (e) => { input.files = e.dataTransfer.files; show(); });
+  document.getElementById("form").onsubmit = () => {
+    document.getElementById("go").disabled = true;
+    document.getElementById("go-note").textContent = "Uploading…";
+  };
+</script>
+{% endblock %}

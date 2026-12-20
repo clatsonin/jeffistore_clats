@@ -1,0 +1,66 @@
+{
+  "events": [
+    {
+      "kind": "slow_reply",
+      "turn_id": "t3",
+      "value": 2.8
+    },
+    {
+      "kind": "interruption",
+      "turn_id": "t5",
+      "value": 0.9
+    },
+    {
+      "kind": "slow_reply",
+      "turn_id": "t7",
+      "value": 2.6
+    }
+  ],
+  "turns": [
+    {
+      "id": "t1",
+      "start": 1.0,
+      "end": 7.18
+    },
+    {
+      "id": "t2",
+      "start": 7.88,
+      "end": 10.68
+    },
+    {
+      "id": "t3",
+      "start": 13.48,
+      "end": 27.42
+    },
+    {
+      "id": "t4",
+      "start": 28.02,
+      "end": 33.03
+    },
+    {
+      "id": "t5",
+      "start": 32.13,
+      "end": 38.98
+    },
+    {
+      "id": "t6",
+      "start": 39.48,
+      "end": 43.37
+    },
+    {
+      "id": "t7",
+      "start": 45.97,
+      "end": 50.38
+    },
+    {
+      "id": "t8",
+      "start": 50.98,
+      "end": 51.8
+    },
+    {
+      "id": "t9",
+      "start": 52.7,
+      "end": 56.81
+    }
+  ]
+}

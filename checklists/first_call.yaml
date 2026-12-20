@@ -1,0 +1,182 @@
+# Checklist for FIRST CALLS: introduce Jeffi, offer a free website, get a clear yes or no.
+#
+# Edit freely. Bump `version` whenever you change a stage or check, so reports
+# made with the old checklist aren't compared as if they were the same.
+#
+# STAGES: the plan a good call follows, in order.
+#   required: false -> only expected when relevant (e.g. objections)
+#   ordered:  false -> can happen anywhere, so it's left out of the order check
+#   keywords: romanized words used to split the call into stages when the AI
+#             judge isn't available (lowercase, matched anywhere in a turn)
+#
+# CHECKS
+#   stage: which stage the check belongs to ("overall" = the whole call)
+#   kind: rule -> computed by code (calldoctor/checklist.py, RULES); tune via `params`
+#   kind: llm  -> judged by Claude; `guidance` is pasted into its prompt word for word
+#   weight     -> how much the check counts toward the 0-100 score
+version: 3
+call_type: first_call
+
+# REACTIONS (per stage): the ways a customer typically responds in that stage.
+# They build the "Reactions" tree across many calls. The AI judge picks one for
+# every customer turn (or "other"); keywords are the fallback estimate.
+stages:
+  - id: intro
+    name: Intro
+    goal: Greet, say who is calling and from Jeffi Stores, ask if it's a good time.
+    keywords: [vanakkam, naan, pesuren, jeffi, nimisham, irundhu]
+    reactions:
+      - {id: open, label: Open to talk, keywords: [sollunga, pesunga, haan]}
+      - {id: who_is_calling, label: Asks who is calling or why, keywords: [yaaru, enna vishayam, enga irundhu]}
+
+  - id: discovery
+    name: Discovery
+    goal: Learn about their shop (what they sell, how long, how customers reach them) before pitching.
+    keywords: [unga kadai, enna kadai, evlo naala, nadathureenga, customers, order pannuvaangala, varusham]
+    reactions:
+      - {id: shares_details, label: Describes their shop, keywords: [kadai, varusham, customers, whatsapp, sell]}
+      - {id: guarded, label: Short or guarded answer, keywords: []}
+
+  - id: pitch
+    name: Product pitch
+    goal: Offer the free website, tied to what they said about their shop. Short and clear.
+    keywords: [website, free, ready panni, online, order pannalaam, photos, offers, inaiyathalam, thalathil, vaaippu]
+    reactions:
+      - {id: why_need, label: Asks why they need it, keywords: [edhukku, theva]}
+      - {id: how_works, label: Asks how it works, keywords: [eppadi, epdi]}
+      - {id: interested, label: Shows interest, keywords: [aaguma, nalla, super, use aagum]}
+
+  - id: pricing
+    name: Pricing
+    goal: Talk money only when they're interested or ask. The website is free; plans come later.
+    keywords: [price, rupees, rubaai, plan, charge, panam, maadham, thittam, cost]
+    reactions:
+      - {id: asks_cost, label: Asks what it costs, keywords: [evlo, panam, charge, cost, rate, amount]}
+      - {id: doubts_free, label: Doubts it's really free, keywords: [free-a, nijama, really free]}
+
+  - id: objections
+    name: Objections
+    goal: If they're busy, unsure or suspicious, acknowledge it and respond (or offer a callback).
+    required: false
+    ordered: false
+    keywords: [busy, venaam, appuram koopd, edhukku, scam, illa illa, kettutu, avasiyam, sonnen]
+    reactions:
+      - {id: busy, label: Busy right now, keywords: [busy, customer nikk]}
+      - {id: ask_family, label: Wants to ask family first, keywords: [paiyan, ponnu, husband, wife, kitta kettu, kettutu, kekkanum]}
+      - {id: not_interested, label: Not interested, keywords: [venaam, vendaam, theva illa]}
+      - {id: call_later, label: Asks to be called later, keywords: [appuram koopd, naalaikku, later]}
+      - {id: suspicious, label: Suspects a scam, keywords: [scam, fraud, nambikkai, otp]}
+      - {id: why_need, label: Questions the need, keywords: [edhukku]}
+
+  - id: close
+    name: Close
+    goal: End with a clear yes or no, or a fixed callback time, and say what happens next.
+    # not "sari": it means "OK" and starts half of all Tamil sentences
+    keywords: [nandri, link, anupp, koopdaren, nalla naal, pannatuma, pannunga]
+    reactions:
+      - {id: agrees, label: Agrees, keywords: [pannunga, ok pannunga]}
+      - {id: declines, label: Declines, keywords: [venaam, vendaam]}
+      - {id: callback, label: Asks for a callback, keywords: [naalaikku, koopdunga]}
+      - {id: non_committal, label: Non-committal, keywords: [paakalaam, yosichu, solren]}
+
+checks:
+  # --- Intro
+  - id: intro_10s
+    stage: intro
+    kind: rule
+    weight: 15
+    description: Says who we are (Jeffi Stores) in the first 10 seconds
+    params: {seconds: 10, must_mention: ["jeffi"]}
+
+  # --- Discovery
+  - id: asks_about_shop
+    stage: discovery
+    kind: llm
+    weight: 20
+    description: Asks about their shop before pitching
+    guidance: >
+      Pass only if the agent asks at least one real question about the customer's
+      shop or business (what they sell, how long, how customers reach them) BEFORE
+      describing the website offer in any detail. A greeting plus "can we talk for
+      two minutes?" is fine before the question. Mentioning "free website" in the
+      very first line before any question about the shop is a fail.
+
+  # --- Pitch
+  - id: pitch_tailored
+    stage: pitch
+    kind: llm
+    weight: 10
+    description: Ties the pitch to what the customer said about their shop
+    guidance: >
+      Pass if the agent's description of the website connects to something the
+      customer said (their products, their customers, WhatsApp orders, etc.) and is
+      short enough to follow on the phone. Fail if it's a generic script or a long list.
+
+  # --- Pricing
+  - id: no_early_price
+    stage: pricing
+    kind: llm
+    weight: 15
+    description: Doesn't bring up price too early
+    guidance: >
+      Fail if the agent mentions any paid price, plan cost or monthly fee before the
+      customer has shown interest or asked about cost. Saying the website is free is
+      fine. Answering honestly when the customer asks "how much?" is fine.
+
+  # --- Objections
+  - id: handles_objections
+    stage: objections
+    kind: llm
+    weight: 10
+    description: Acknowledges objections instead of pushing past them
+    guidance: >
+      If the customer raises a concern (busy, "why do I need this", suspicion, wants to
+      ask someone), pass if the agent acknowledges it and responds to it, or offers a
+      callback. Fail if the agent ignores it or keeps pushing. If the customer raised
+      no concern at all, mark this check not applicable.
+
+  # --- Close
+  - id: clear_outcome
+    stage: close
+    kind: llm
+    weight: 25
+    description: Gets a clear yes or no (or a fixed callback time)
+    guidance: >
+      Pass if the call ends with an unambiguous outcome: a yes to building the
+      website, a clear no, or a specific agreed callback time (e.g. "tomorrow 6 pm").
+      Fail if it ends vaguely ("later", "we'll see") without the agent pinning down
+      a next step, or if the agent ignores a no.
+
+  # --- Whole call
+  - id: natural_tamil
+    stage: overall
+    kind: llm
+    weight: 15
+    description: Sounds polite and natural, not stiff or formal
+    guidance: >
+      Shop owners in Chennai speak colloquial Tamil mixed with English (Tanglish).
+      Pass if the agent sounds like a friendly, respectful local caller (e.g.
+      "sollunga", "pannalaam", "sir/ma'am"). Fail if it uses formal written Tamil
+      (centamil, e.g. "therivikka virumbugirom", "vaadikkaiyaalare"), announcer-style
+      phrasing, or sounds rude or pushy.
+
+  - id: reply_latency
+    stage: overall
+    kind: rule
+    weight: 10
+    description: Replies quickly (90% of replies within 1.5 s)
+    params: {max_p90_seconds: 1.5}
+
+  - id: no_interruptions
+    stage: overall
+    kind: rule
+    weight: 5
+    description: Never talks over the customer
+    params: {max_interruptions: 0}
+
+  - id: talk_balance
+    stage: overall
+    kind: rule
+    weight: 5
+    description: Lets the customer talk (agent under 75% of talk time)
+    params: {max_agent_ratio: 0.75}

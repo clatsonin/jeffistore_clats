@@ -1,0 +1,91 @@
+{
+  "call_id": "fc_good",
+  "call_type": "first_call",
+  "language": "ta-en-romanized",
+  "audio": {
+    "file": "call.wav",
+    "channels": {
+      "agent": 0,
+      "customer": 1
+    }
+  },
+  "turns": [
+    {
+      "id": "t1",
+      "speaker": "agent",
+      "start": 0.6,
+      "end": 8.43,
+      "text": "Vanakkam sir! Naan Priya, Jeffi Stores la irundhu pesuren. Oru rendu nimisham pesalaama?"
+    },
+    {
+      "id": "t2",
+      "speaker": "customer",
+      "start": 9.03,
+      "end": 10.3,
+      "text": "Haan, sollunga ma."
+    },
+    {
+      "id": "t3",
+      "speaker": "agent",
+      "start": 11.0,
+      "end": 16.92,
+      "text": "Thanks sir. Unga kadai enna kadai sir? Evlo naala nadathureenga?"
+    },
+    {
+      "id": "t4",
+      "speaker": "customer",
+      "start": 17.52,
+      "end": 22.27,
+      "text": "Mobile accessories kadai, Velachery la. Anju varusham aachu."
+    },
+    {
+      "id": "t5",
+      "speaker": "agent",
+      "start": 23.07,
+      "end": 28.83,
+      "text": "Super sir! Customers ellam phone la kooda unga kitta order pannuvaangala?"
+    },
+    {
+      "id": "t6",
+      "speaker": "customer",
+      "start": 29.33,
+      "end": 33.49,
+      "text": "Konjam per WhatsApp la kekkuraanga. Aana website ellam illa."
+    },
+    {
+      "id": "t7",
+      "speaker": "agent",
+      "start": 34.19,
+      "end": 44.25,
+      "text": "Adhukku thaan sir call panninen. Jeffi Stores la unga kadaikku oru website free-a ready panni tharom. Neenga edhuvum pannanum nu illa."
+    },
+    {
+      "id": "t8",
+      "speaker": "customer",
+      "start": 44.85,
+      "end": 48.56,
+      "text": "Free-a? Apram ethavadhu charge pannuveengala?"
+    },
+    {
+      "id": "t9",
+      "speaker": "agent",
+      "start": 49.16,
+      "end": 57.12,
+      "text": "Website panradhu full free sir. Pudichaa mattum apram plans paththi pesalaam. Ready pannatuma?"
+    },
+    {
+      "id": "t10",
+      "speaker": "customer",
+      "start": 57.82,
+      "end": 59.84,
+      "text": "Sari, pannunga. Paakalaam."
+    },
+    {
+      "id": "t11",
+      "speaker": "agent",
+      "start": 60.44,
+      "end": 67.13,
+      "text": "Romba nandri sir! Rendu naal la WhatsApp la link anupparen. Nalla naal sir!"
+    }
+  ]
+}

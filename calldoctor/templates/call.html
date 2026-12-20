@@ -1,0 +1,407 @@
+{% extends "base.html" %}
+{% block title %}{{ r.call_id }} · Call Doctor{% endblock %}
+{% block head %}
+<style>
+  .hero { display: flex; gap: 26px; align-items: flex-start; }
+  .big-score { font-size: 52px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+  .big-score small { font-size: 16px; color: var(--muted); font-weight: 600; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .chip { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 4px 11px; font-size: 13px; }
+  .chip b { font-variant-numeric: tabular-nums; }
+  .player { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+  .player button { border: 0; background: var(--grad); color: #fff; border-radius: 10px; padding: 7px 16px; font: 600 14px "Outfit", system-ui; cursor: pointer; box-shadow: 0 6px 20px rgba(168,85,247,.25); }
+  .player .time { font-variant-numeric: tabular-nums; color: var(--muted); }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-left: auto; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  #wave { position: relative; }
+  .ch-label { position: absolute; left: 6px; font-size: 11px; font-weight: 700; z-index: 5; pointer-events: none; letter-spacing: .05em; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) 390px; gap: 16px; align-items: start; }
+  .side { position: sticky; top: 12px; }
+  .turn { display: grid; grid-template-columns: 56px 1fr; gap: 12px; padding: 11px 8px; border-bottom: 1px solid var(--line); border-radius: 10px; }
+  .turn.active { background: rgba(122,162,255,.10); }
+  .turn.flagged { box-shadow: inset 3px 0 0 var(--medium); }
+  .turn.flagged-high { box-shadow: inset 3px 0 0 var(--high); }
+  .ts { border: 1px solid var(--line-2); background: var(--panel-2); color: var(--ink); border-radius: 8px; padding: 2px 0; font: 12px "Outfit", system-ui; cursor: pointer; font-variant-numeric: tabular-nums; height: fit-content; }
+  .ts:hover { border-color: var(--accent); }
+  .who { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+  .who.agent { color: var(--agent); } .who.customer { color: var(--customer); }
+  .text { font-size: 16px; }
+  .tr { color: var(--muted); font-style: italic; margin-top: 2px; }
+  .notes { font-size: 12px; color: var(--faint); margin-top: 4px; }
+  .sent { font-size: 11px; font-weight: 600; padding: 0 7px; border-radius: 999px; margin-left: 6px; }
+  .sent-n2, .sent-n1 { background: var(--high-bg); color: var(--high); }
+  .sent-0 { background: var(--low-bg); color: #b4b8d4; }
+  .sent-p1, .sent-p2 { background: var(--pass-bg); color: var(--pass); }
+  .flag { border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; margin-top: 8px; background: var(--panel-2); cursor: pointer; }
+  .flag:hover { border-color: var(--accent); }
+  .flag .head { display: flex; gap: 8px; align-items: center; font-weight: 600; font-size: 13px; }
+  .flag .src { margin-left: auto; font-size: 11px; color: var(--muted); font-weight: 500; }
+  .flag blockquote { margin: 6px 0 2px; padding-left: 8px; border-left: 3px solid var(--line-2); }
+  .flag .bad-evidence { color: var(--high); font-size: 12px; }
+  .check { display: grid; grid-template-columns: 22px 1fr; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .check:last-child { border-bottom: 0; }
+  .mark { font-weight: 800; }
+  .mark.pass { color: var(--pass); } .mark.fail { color: var(--fail); } .mark.na { color: var(--faint); }
+  .check .why { font-size: 12px; color: var(--muted); }
+  .turnref { font-size: 12px; cursor: pointer; color: var(--accent); }
+  .fix { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .fix:last-child { border-bottom: 0; }
+  .fix .target { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 700; }
+  .fix .ex { background: var(--accent-bg); border-radius: 10px; padding: 7px 10px; margin-top: 6px; font-size: 14px; }
+  .versions { font-size: 11px; color: var(--faint); margin-top: 8px; }
+
+  /* tabs */
+  .tabs { display: flex; gap: 6px; margin: 4px 0 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 5px; width: fit-content; }
+  .tab { border: 0; background: none; padding: 8px 18px; font: 600 15px "Outfit", system-ui; color: var(--muted); cursor: pointer; border-radius: 10px; }
+  .tab:hover { color: var(--ink); }
+  .tab.on { color: var(--ink); background: var(--panel-3); }
+  .tab-count { font-size: 11px; font-weight: 700; background: var(--high-bg); color: var(--high); border-radius: 999px; padding: 1px 8px; margin-left: 6px; }
+
+  /* stage colours */
+  .st-good { --st: #32d583; --st-bg: rgba(50,213,131,.14); }
+  .st-problems { --st: #fdb022; --st-bg: rgba(253,176,34,.14); }
+  .st-missed { --st: #f97066; --st-bg: rgba(249,112,102,.14); }
+  .st-not_needed { --st: #8d92b3; --st-bg: rgba(141,146,179,.12); }
+  .stage-chip { display: inline-block; padding: 3px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--st-bg, var(--panel-2)); color: var(--st, var(--ink)); }
+  .stage-chip.ghost { background: none; border: 1px dashed var(--st); }
+  .stage-tag { font-size: 11px; font-weight: 600; padding: 0 7px; border-radius: 999px; margin-left: 6px; background: var(--st-bg); color: var(--st); }
+  .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+  .flow-label { width: 64px; font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  .arrow { color: var(--faint); }
+
+  /* swimlane timeline */
+  .lanes { margin-top: 16px; }
+  .lane { display: grid; grid-template-columns: 120px 1fr; align-items: center; height: 30px; }
+  .lane-name { font-size: 14px; font-weight: 600; }
+  .lane-track { position: relative; height: 22px; background: var(--panel-2); border-radius: 6px; }
+  .lane.axis { height: 20px; } .lane.axis .lane-track { background: none; }
+  .block { position: absolute; top: 3px; bottom: 3px; border-radius: 4px; background: var(--st); opacity: .8; cursor: pointer; }
+  .block:hover { opacity: 1; outline: 2px solid #fff; }
+  .tick { position: absolute; top: -2px; width: 9px; height: 9px; border-radius: 50%; transform: translateX(-4px); border: 2px solid var(--panel); cursor: pointer; z-index: 2; }
+  .sev-dot-high { background: var(--high); } .sev-dot-medium { background: var(--medium); } .sev-dot-low { background: #b4b8d4; }
+  .lane-empty { position: absolute; left: 8px; top: 2px; font-size: 12px; color: var(--faint); font-style: italic; }
+  .axis-tick { position: absolute; top: 2px; font-size: 10px; color: var(--faint); transform: translateX(-50%); }
+  .playhead { position: absolute; top: -180px; height: 180px; width: 2px; background: #fff; left: 0; pointer-events: none; opacity: .6; }
+
+  /* stage cards */
+  .stage-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 16px; align-items: start; }
+  .stage-grid .panel { margin-bottom: 0; }
+  .stage-card { box-shadow: inset 4px 0 0 var(--st); }
+  .st-border-good { --st: #32d583; } .st-border-problems { --st: #fdb022; } .st-border-missed { --st: #f97066; } .st-border-not_needed { --st: #343963; }
+  .stage-head { display: flex; align-items: center; gap: 10px; }
+  .stage-num { width: 24px; height: 24px; border-radius: 50%; background: var(--grad); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+  .status { font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px; background: var(--st-bg); color: var(--st); }
+  .stage-facts { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .reasons { margin: 8px 0 0; padding-left: 18px; font-size: 14px; }
+  .sub { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-top: 14px; }
+  .mini-flag { font-size: 13px; padding: 6px 4px; border-bottom: 1px dashed var(--line); cursor: pointer; border-radius: 6px; }
+  .mini-flag:last-child { border-bottom: 0; }
+  .mini-flag:hover { background: var(--panel-2); }
+  .rx { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; padding: 6px 4px; border-bottom: 1px dashed var(--line); font-size: 13px; cursor: pointer; border-radius: 6px; }
+  .rx:last-child { border-bottom: 0; } .rx:hover { background: var(--panel-2); }
+  .rx-label { font-weight: 600; color: var(--customer); white-space: nowrap; }
+  .rx-text { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  @media (max-width: 1100px) {
+    .grid { grid-template-columns: 1fr; }
+    .side { position: static; }
+    .stage-grid { grid-template-columns: 1fr; }
+    .lane { grid-template-columns: 90px 1fr; }
+  }
+</style>
+{% endblock %}
+
+{% block body %}
+{% macro sev_pill(s) %}<span class="pill sev-{{ s }}">{{ s }}</span>{% endmacro %}
+{% macro flag_card(f) %}
+  <div class="flag" onclick="seek({{ f.start }})" id="{{ f.id }}">
+    <div class="head">{{ sev_pill(f.severity) }} {{ labels.get(f.category, f.category) }}
+      <span class="src">{{ f.id }} · {{ 'AI judge' if f.source == 'llm' else 'audio' }}</span></div>
+    {% if f.quote %}<blockquote>"{{ f.quote }}"{% if f.translation %}<div class="tr">{{ f.translation }}</div>{% endif %}</blockquote>{% endif %}
+    <div>{{ f.explanation }}</div>
+    {% if not f.evidence_ok %}<div class="bad-evidence">⚠ The judge's quote was not found in this turn. Treat this flag with caution.</div>{% endif %}
+  </div>
+{% endmacro %}
+{% macro mmss(t) %}{{ (t // 60)|int }}:{{ '%02d' % (t % 60)|int }}{% endmacro %}
+
+{% set cls = 's-good' if r.score >= 75 else ('s-mid' if r.score >= 50 else 's-bad') %}
+<div class="panel">
+  <div class="hero">
+    <div class="big-score {{ cls }}">{{ r.score|round|int }}<small>/100</small></div>
+    <div style="flex:1">
+      <div style="display:flex;align-items:center;gap:10px">
+        <h1>{{ r.call_id }} <span class="muted" style="font-weight:500;font-size:15px">· {{ r.call_type.replace('_',' ') }}</span></h1>
+        <form method="post" action="/calls/{{ r.call_id }}/reanalyze" style="margin:0 0 0 auto"><button class="btn small" title="Run the analysis again">Re-analyse</button></form>
+      </div>
+      <div style="margin-top:4px">{{ r.summary }}</div>
+      <div class="chips">
+        <span class="chip">Length <b>{{ mmss(r.audio.duration) }}</b></span>
+        <span class="chip">Agent talk <b>{{ (r.audio.talk_ratio_agent * 100)|round|int }}%</b></span>
+        {% if r.audio.median_agent_delay is not none %}
+        <span class="chip">Reply delay median <b>{{ '%.1f' % r.audio.median_agent_delay }}s</b> · p90 <b>{{ '%.1f' % r.audio.p90_agent_delay }}s</b></span>
+        {% endif %}
+        <span class="chip">Interruptions <b>{{ n_interruptions }}</b></span>
+        <span class="chip">Flags <b>{{ r.flags|length }}</b></span>
+        <span class="chip muted">Timing from {{ 'audio' if has_audio else 'transcript only' }}</span>
+      </div>
+      {% for w in r.warnings %}<div class="warn">{{ w }}</div>{% endfor %}
+    </div>
+  </div>
+</div>
+
+<div class="panel">
+  {% if has_audio %}
+  <div class="player">
+    <button id="play">▶ Play</button>
+    <span class="time" id="time">0:00</span>
+    <span class="muted" style="font-size:12px">Click a timestamp, a flag or the waveform to jump there. Space = play/pause.</span>
+    <div class="legend"><span><i style="background:var(--high)"></i>high</span><span><i style="background:var(--medium)"></i>medium</span><span><i style="background:var(--low)"></i>low</span></div>
+  </div>
+  <div id="wave"><span class="ch-label" style="top:4px;color:var(--agent)">AGENT</span><span class="ch-label" style="top:68px;color:var(--customer)">CUSTOMER</span></div>
+  {% else %}
+  <p class="muted">No audio for this call: timeline and timings come from the transcript.</p>
+  {% endif %}
+</div>
+
+<nav class="tabs">
+  <button class="tab" data-tab="monitor">Monitoring</button>
+  {% set n_issues = plan.stages|selectattr('status','in',['problems','missed'])|list|length if plan else 0 %}
+  <button class="tab" data-tab="plan">Call plan{% if n_issues %} <span class="tab-count">{{ n_issues }} stage issue{{ 's' if n_issues > 1 }}</span>{% endif %}</button>
+</nav>
+
+<section id="tab-plan" class="tabpane" hidden>
+{% if not plan %}
+  <div class="panel muted">{{ "No transcript, so the call can't be split into stages. Upload a transcript and re-analyse." if r.warnings and not r.turns[0].text else "This call type's checklist has no stages defined." }}</div>
+{% else %}
+  {% macro mark(c) %}<span class="mark {{ 'pass' if c.passed else ('fail' if c.passed is sameas false else 'na') }}">{{ '✓' if c.passed else ('✗' if c.passed is sameas false else '?') }}</span>{% endmacro %}
+  {% macro mood(v) %}{% if v is none %}–{% else %}<span class="sent sent-{{ 'n' ~ (-v) if v < 0 else ('p' ~ v if v > 0 else '0') }}" style="margin:0">{{ '%+d' % v }}</span>{% endif %}{% endmacro %}
+
+  <div class="panel">
+    {% if plan.source == 'keywords' %}
+    <div class="warn" style="margin:0 0 12px">Stages are <b>estimated from keywords</b> because the AI judge didn't run. When it runs, it splits the call by meaning and rates each stage.</div>
+    {% endif %}
+    <div class="flow"><span class="flow-label">Planned</span>
+      {% for sid in plan.expected %}<span class="stage-chip">{{ stage_names[sid] }}</span>{% if not loop.last %}<span class="arrow">→</span>{% endif %}{% endfor %}
+    </div>
+    <div class="flow"><span class="flow-label">Actual</span>
+      {% for sid in plan.actual %}<span class="stage-chip st-{{ stage_status[sid] }}">{{ stage_names[sid] }}</span>{% if not loop.last %}<span class="arrow">→</span>{% endif %}{% endfor %}
+      {% for s in plan.stages if s.status == 'missed' %}<span class="stage-chip st-missed ghost">{{ s.name }} missing</span>{% endfor %}
+    </div>
+
+    <div class="lanes" id="lanes">
+      {% for s in plan.stages %}
+      <div class="lane">
+        <div class="lane-name">{{ s.name }}</div>
+        <div class="lane-track">
+          {% for sp in s.spans %}
+          <div class="block st-{{ s.status }}" style="left:{{ 100 * sp.start / duration }}%;width:{{ [100 * (sp.end - sp.start) / duration, 0.6]|max }}%"
+               onclick="seek({{ sp.start }})" title="{{ s.name }}: {{ mmss(sp.start) }}–{{ mmss(sp.end) }} ({{ sp.turn_ids|join(', ') }})"></div>
+          {% endfor %}
+          {% for fid in s.flag_ids %}{% set f = flag_index[fid] %}
+          {# gaps (slow reply, silence) end where the turn starts: put the dot on the turn #}
+          {% set at = f.end if f.category in ['slow_reply', 'long_silence'] else f.start %}
+          <div class="tick sev-dot-{{ f.severity }}" style="left:{{ 100 * at / duration }}%" onclick="seek({{ f.start }})" title="{{ labels.get(f.category, f.category) }} ({{ fid }})"></div>
+          {% endfor %}
+          {% if not s.spans %}<span class="lane-empty">{{ 'missed' if s.status == 'missed' else 'not needed' }}</span>{% endif %}
+        </div>
+      </div>
+      {% endfor %}
+      <div class="lane axis"><div class="lane-name"></div><div class="lane-track">
+        {% for i in range(0, (duration|int) + 1, 10) %}<span class="axis-tick" style="left:{{ 100 * i / duration }}%">{{ mmss(i) }}</span>{% endfor %}
+        <div class="playhead" id="playhead"></div>
+      </div></div>
+    </div>
+  </div>
+
+  <div class="stage-grid">
+    {% for s in plan.stages %}
+    <div class="panel stage-card st-border-{{ s.status }}">
+      <div class="stage-head">
+        <span class="stage-num">{{ loop.index }}</span>
+        <h2 style="margin:0">{{ s.name }}</h2>
+        <span class="status st-{{ s.status }}">{{ 'No issues yet' if s.status == 'good' and stage_pending[s.stage_id] else {'good':'Done well','problems':'Problems','missed':'Missed','not_needed':'Not needed'}[s.status] }}</span>
+        {% if s.spans %}<button class="ts" style="margin-left:auto;padding:2px 8px" onclick="seek({{ s.spans[0].start }})">▶ {{ mmss(s.spans[0].start) }}</button>{% endif %}
+      </div>
+      <div class="muted" style="font-size:13px;margin-top:4px">Should: {{ s.goal }}</div>
+      {% if s.note %}<div style="margin-top:6px">{{ s.note }}{% if s.quality %} <span class="muted" style="font-size:12px">(AI rating: {{ s.quality }})</span>{% endif %}</div>{% endif %}
+
+      {% if s.spans %}
+      <div class="stage-facts">
+        <span>{{ s.spans|length }} part{{ 's' if s.spans|length > 1 }}:
+          {% for sp in s.spans %}<a href="javascript:seek({{ sp.start }})">{{ mmss(sp.start) }}–{{ mmss(sp.end) }}</a>{{ ', ' if not loop.last }}{% endfor %}</span>
+        <span>{{ s.duration }}s</span>
+        {% if s.agent_share is not none %}<span>agent talk {{ (s.agent_share * 100)|round|int }}%</span>{% endif %}
+        {% if s.mood_in is not none %}<span>customer mood {{ mood(s.mood_in) }} → {{ mood(s.mood_out) }}</span>{% endif %}
+        <span>turns {% for tid in s.turn_ids %}<span class="turnref" onclick="goTurn('{{ tid }}')">{{ tid }}</span> {% endfor %}</span>
+      </div>
+      {% endif %}
+
+      {% if s.status_reasons %}
+      <ul class="reasons">{% for why in s.status_reasons %}<li>{{ why }}</li>{% endfor %}</ul>
+      {% endif %}
+
+      {% if s.check_ids %}
+      <div class="sub">Checks</div>
+      {% for cid in s.check_ids %}{% set c = check_index[cid] %}
+      <div class="check">{{ mark(c) }}<div><div>{{ c.description }} <span class="muted" style="font-size:11px">· {{ c.weight|int }} pts</span></div><div class="why">{{ c.reason }}</div></div></div>
+      {% endfor %}
+      {% endif %}
+
+      {% if reactions_by_stage.get(s.stage_id) %}
+      <div class="sub">How the customer reacted</div>
+      {% for cr in reactions_by_stage[s.stage_id] %}
+      <div class="rx" onclick="goTurn('{{ cr.turn_id }}')"><span class="rx-label">{{ reaction_labels.get(cr.reaction_id, cr.reaction_id) }}{% if cr.is_question %} ?{% endif %}</span>
+        <span class="rx-text">{{ cr.turn_id }} · “{{ turn_text[cr.turn_id] }}”{% if cr.question_en %} = {{ cr.question_en }}{% endif %}</span></div>
+      {% endfor %}
+      {% endif %}
+
+      {% if s.flag_ids %}
+      <div class="sub">What went wrong here</div>
+      {% for fid in s.flag_ids %}{% set f = flag_index[fid] %}
+      <div class="mini-flag" onclick="seek({{ f.start }})">{{ sev_pill(f.severity) }} <b>{{ labels.get(f.category, f.category) }}</b> <span class="muted">{{ f.turn_id }} · {{ mmss(f.start) }}</span> {{ f.explanation }}</div>
+      {% endfor %}
+      {% endif %}
+    </div>
+    {% endfor %}
+
+    <div class="panel">
+      <div class="stage-head"><h2 style="margin:0">Whole call</h2></div>
+      <div class="muted" style="font-size:13px;margin-top:4px">Checks that apply across every stage.</div>
+      {% for c in overall_checks %}
+      <div class="check">{{ mark(c) }}<div><div>{{ c.description }} <span class="muted" style="font-size:11px">· {{ c.weight|int }} pts</span></div><div class="why">{{ c.reason }}</div></div></div>
+      {% endfor %}
+    </div>
+  </div>
+{% endif %}
+</section>
+
+<section id="tab-monitor" class="tabpane">
+<div class="grid">
+  <div class="panel">
+    <h2>Turn by turn</h2>
+    {% for f in loose_flags %}{{ flag_card(f) }}{% endfor %}
+    {% for t in r.turns %}
+      {% set tf = flags_by_turn.get(t.id, []) %}
+      {% set ta = turn_audio.get(t.id) %}
+      {% set high = tf|selectattr('severity', 'equalto', 'high')|list %}
+      <div class="turn {{ 'flagged-high' if high else ('flagged' if tf else '') }}" id="turn-{{ t.id }}" data-start="{{ t.start }}" data-end="{{ t.end }}">
+        <button class="ts" onclick="seek({{ t.start }})" title="Play from here">{{ mmss(t.start) }}</button>
+        <div>
+          <span class="who {{ t.speaker }}">{{ t.speaker }}</span> <span class="muted" style="font-size:12px">{{ t.id }}</span>
+          {% if t.id in turn_stage %}<span class="stage-tag st-{{ stage_status[turn_stage[t.id]] }}">{{ stage_names[turn_stage[t.id]] }}</span>{% endif %}
+          {% if t.id in r.sentiment %}
+            {% set s = r.sentiment[t.id] %}
+            <span class="sent sent-{{ 'n' ~ (-s) if s < 0 else ('p' ~ s if s > 0 else '0') }}">mood {{ '%+d' % s }}</span>
+          {% endif %}
+          <div class="text">{{ t.text }}</div>
+          {% if r.translations.get(t.id) %}<div class="tr">{{ r.translations[t.id] }}</div>{% endif %}
+          {% if ta and (ta.response_delay is not none or ta.pitch_hz) %}
+          <div class="notes">
+            {% if ta.response_delay is not none %}replied after {{ '%.1f' % ta.response_delay }}s{% endif %}
+            {% if ta.pitch_hz %} · pitch {{ ta.pitch_hz|round|int }} Hz · {{ '%.0f' % ta.energy_db }} dB · {{ ta.speech_rate }} words/s{% endif %}
+          </div>
+          {% endif %}
+          {% for f in tf %}{{ flag_card(f) }}{% endfor %}
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+
+  <div class="side">
+    <div class="panel">
+      <h2>Checklist</h2>
+      {% for c in r.checks %}
+      <div class="check">
+        <span class="mark {{ 'pass' if c.passed else ('fail' if c.passed is sameas false else 'na') }}">{{ '✓' if c.passed else ('✗' if c.passed is sameas false else '?') }}</span>
+        <div>
+          <div>{{ c.description }} <span class="muted" style="font-size:11px">· {{ c.weight|int }} pts · {{ 'AI judge' if c.kind == 'llm' else 'rule' }}</span></div>
+          <div class="why">{{ c.reason }}
+            {% for tid in c.turn_ids %}<span class="turnref" onclick="goTurn('{{ tid }}')">{{ tid }}</span> {% endfor %}</div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="panel">
+      <h2>Suggested fixes</h2>
+      {% if not r.suggestions %}<p class="muted">{{ 'None: the AI judge did not run.' if r.warnings else 'Nothing to fix.' }}</p>{% endif %}
+      {% for s in r.suggestions %}
+      <div class="fix">
+        <div class="target">{{ s.target.replace('_',' ') }}
+          {% for fid in s.flag_ids %}{% if fid in flag_index %}<a href="#{{ fid }}" onclick="seek({{ flag_index[fid].start }})" style="text-transform:none;font-weight:600"> {{ fid }}</a>{% endif %}{% endfor %}</div>
+        <div style="margin-top:2px">{{ s.change }}</div>
+        {% if s.example_tanglish %}<div class="ex">“{{ s.example_tanglish }}”</div>{% endif %}
+        <div class="muted" style="font-size:12px;margin-top:4px">{{ s.rationale }}</div>
+      </div>
+      {% endfor %}
+      <div class="versions">{% for k, v in r.versions.items() %}{{ k }}: {{ v }}{{ ' · ' if not loop.last }}{% endfor %}</div>
+    </div>
+  </div>
+</div>
+</section>
+
+<script type="module">
+  const HAS_AUDIO = {{ 'true' if has_audio else 'false' }};
+  const TIMELINE = {{ timeline|tojson }};
+  const COLORS = { high: "rgba(249,112,102,.30)", medium: "rgba(253,176,34,.26)", low: "rgba(141,146,179,.22)" };
+  const turns = [...document.querySelectorAll(".turn")];
+  const fmt = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+
+  // --- tabs (the choice is kept in the URL, e.g. /calls/fc_bad#plan)
+  const showTab = (name) => {
+    for (const b of document.querySelectorAll(".tab")) b.classList.toggle("on", b.dataset.tab === name);
+    for (const p of document.querySelectorAll(".tabpane")) p.hidden = p.id !== "tab-" + name;
+    history.replaceState(null, "", location.pathname + location.search + (name === "monitor" ? "" : "#" + name));
+  };
+  for (const b of document.querySelectorAll(".tab")) b.onclick = () => showTab(b.dataset.tab);
+  showTab(location.hash === "#plan" ? "plan" : "monitor");
+
+  let ws = null;
+  window.seek = (t) => { if (ws) { ws.setTime(Math.max(0, t - 0.3)); ws.play(); } };
+  window.goTurn = (id) => {
+    showTab("monitor");
+    const el = document.getElementById("turn-" + id);
+    if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); seek(+el.dataset.start); }
+  };
+  const DURATION = {{ duration }};
+  const playhead = document.getElementById("playhead");
+
+  if (HAS_AUDIO) {
+    const { default: WaveSurfer } = await import("https://unpkg.com/wavesurfer.js@7/dist/wavesurfer.esm.js");
+    const { default: Regions } = await import("https://unpkg.com/wavesurfer.js@7/dist/plugins/regions.esm.js");
+    const regions = Regions.create();
+    ws = WaveSurfer.create({
+      container: "#wave", url: "/audio/{{ r.call_id }}", height: 64,
+      splitChannels: [{ waveColor: "#4b5f9e", progressColor: "#7aa2ff" },
+                      { waveColor: "#24715a", progressColor: "#34d3a0" }],
+      cursorColor: "#ffffff", normalize: true, plugins: [regions],
+    });
+    ws.on("decode", () => {
+      const t0 = parseFloat(new URLSearchParams(location.search).get("t"));
+      if (!isNaN(t0)) {
+        ws.setTime(Math.max(0, t0 - 0.3));
+        const el = turns.find((e) => t0 >= +e.dataset.start - 0.05 && t0 <= +e.dataset.end);
+        el?.scrollIntoView({ block: "center" }); el?.classList.add("active");
+      }
+      for (const f of TIMELINE) {
+        const label = document.createElement("span");
+        label.textContent = f.label; label.style.cssText = "font-size:10px;font-weight:600;padding:0 4px;margin:2px;color:#eceef8;white-space:nowrap;background:rgba(9,10,20,.85);border-radius:4px";
+        const reg = regions.addRegion({ start: f.start, end: f.end, color: COLORS[f.severity], content: label, drag: false, resize: false });
+        reg.on("click", (e) => { e.stopPropagation(); document.getElementById(f.id)?.scrollIntoView({ behavior: "smooth", block: "center" }); seek(f.start); });
+      }
+    });
+    const btn = document.getElementById("play");
+    btn.onclick = () => ws.playPause();
+    ws.on("play", () => btn.textContent = "❚❚ Pause");
+    ws.on("pause", () => btn.textContent = "▶ Play");
+    ws.on("timeupdate", (t) => {
+      document.getElementById("time").textContent = fmt(t);
+      for (const el of turns) el.classList.toggle("active", t >= +el.dataset.start && t <= +el.dataset.end);
+      if (playhead) playhead.style.left = (100 * t / DURATION) + "%";
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.code === "Space" && e.target === document.body) { e.preventDefault(); ws.playPause(); }
+    });
+  }
+</script>
+{% endblock %}

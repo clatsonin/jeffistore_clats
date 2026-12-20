@@ -1,0 +1,77 @@
+{
+  "call_id": "fc_bad",
+  "call_type": "first_call",
+  "language": "ta-en-romanized",
+  "audio": {
+    "file": "call.wav",
+    "channels": {
+      "agent": 0,
+      "customer": 1
+    }
+  },
+  "turns": [
+    {
+      "id": "t1",
+      "speaker": "agent",
+      "start": 1.0,
+      "end": 7.18,
+      "text": "Mathippirkuriya vaadikkaiyaalare, ungalukku oru mukkiyamaana vaniga vaaippu patri therivikka virumbugirom."
+    },
+    {
+      "id": "t2",
+      "speaker": "customer",
+      "start": 7.88,
+      "end": 10.68,
+      "text": "Yaaru pesradhu? Enna vishayam?"
+    },
+    {
+      "id": "t3",
+      "speaker": "agent",
+      "start": 13.48,
+      "end": 27.42,
+      "text": "Engal niruvanam ungal vanigathirku oru inaiyathalam uruvaakki tharugiradhu. Idhan moolam neengal adhiga vaadikkaiyaalargalai peralaam. Engal premium thittam maadham aayirathu thollaayirathu thonnooru rubaai mattume."
+    },
+    {
+      "id": "t4",
+      "speaker": "customer",
+      "start": 28.02,
+      "end": 33.03,
+      "text": "Sir, naan ippo kadaila busy-a irukken. Customer nikkuraanga."
+    },
+    {
+      "id": "t5",
+      "speaker": "agent",
+      "start": 32.13,
+      "end": 38.98,
+      "text": "Melum, engal thalathil neengal ungal porutkalai pattiyaliyidalaam, online panam peralaam, matrum palavum."
+    },
+    {
+      "id": "t6",
+      "speaker": "customer",
+      "start": 39.48,
+      "end": 43.37,
+      "text": "Aiyo, sonnen-la busy nu. Appuram koopdunga."
+    },
+    {
+      "id": "t7",
+      "speaker": "agent",
+      "start": 45.97,
+      "end": 50.38,
+      "text": "Ungal virupathai therivikkavum. Neengal inaiya virumbugireergala?"
+    },
+    {
+      "id": "t8",
+      "speaker": "customer",
+      "start": 50.98,
+      "end": 51.8,
+      "text": "Ippo venaam."
+    },
+    {
+      "id": "t9",
+      "speaker": "agent",
+      "start": 52.7,
+      "end": 56.81,
+      "text": "Nandri. Engal sevaiyai payanpaduthiyadharku nandri."
+    }
+  ]
+}

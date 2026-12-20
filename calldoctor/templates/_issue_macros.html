@@ -1,0 +1,31 @@
+{# Shared bits for issues: the 4-step progress tracker and verification badge. #}
+{% macro steps(i) %}
+<div class="isteps" title="Found → Fix planned → Fix shipped → Verified">
+  {% for label in ['Found', 'Fix planned', 'Shipped', 'Verified'] %}
+  <span class="istep {{ 'done' if loop.index0 <= i.step else '' }} {{ 'back' if i.verification == 'back' and loop.index0 == 3 }}">{{ label }}</span>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{% macro verify_badge(i) %}
+{% if i.verification == 'back' %}<span class="vbadge back">Happening again in {{ i.recurring_after|length }} new call{{ 's' if i.recurring_after|length != 1 }}</span>
+{% elif i.verification == 'verified' %}<span class="vbadge ok">Verified: {{ i.clean_after }} clean calls since fix</span>
+{% elif i.verification == 'checking' %}<span class="vbadge wait">Checking: {{ i.clean_after }}/{{ i.verify_calls }} clean calls</span>
+{% elif i.verification == 'waiting' %}<span class="vbadge wait">Waiting for new calls</span>
+{% endif %}
+{% endmacro %}
+
+{% macro styles() %}
+<style>
+  .isteps { display: flex; gap: 3px; }
+  .istep { flex: 1; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--faint);
+           padding-top: 6px; border-top: 3px solid var(--panel-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .istep.done { color: var(--accent); border-top-color: var(--accent); }
+  .istep.back { color: var(--high); border-top-color: var(--high); }
+  .vbadge { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; }
+  .vbadge.back { background: var(--high-bg); color: var(--high); }
+  .vbadge.ok { background: var(--pass-bg); color: var(--pass); }
+  .vbadge.wait { background: var(--accent-bg); color: var(--accent); }
+  .src { font-size: 11px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: .05em; }
+</style>
+{% endmacro %}

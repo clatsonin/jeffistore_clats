@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Call plans · Call Doctor{% endblock %}
+{% block head %}
+<style>
+  .plan { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
+  .st { background: var(--panel-2); border-radius: 14px; padding: 14px 16px; }
+  .st h3 { margin: 0; font-size: 16px; display: flex; gap: 8px; align-items: center; }
+  .st .n { width: 22px; height: 22px; border-radius: 50%; background: var(--grad); color: #fff; font-size: 12px; display: grid; place-items: center; }
+  .st .goal { color: #c9cce0; font-size: 14px; margin-top: 6px; }
+  .st ul { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
+  .sub { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-top: 12px; }
+  .kw { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .kw span { font-size: 12px; background: var(--panel-3); border-radius: 6px; padding: 0 7px; color: var(--muted); }
+  .opt { font-size: 11px; font-weight: 600; padding: 0 7px; border-radius: 999px; background: var(--panel-3); color: var(--muted); }
+</style>
+{% endblock %}
+{% block body %}
+<div class="page-title"><div><h1>Call plans</h1>
+  <p>What every call is scored against. To change one, edit its YAML in <code>{{ folder }}</code>, then Re-analyse calls.</p></div></div>
+{% for cl in lists %}
+<div class="panel">
+  <div style="display:flex;align-items:baseline;gap:10px"><h2 style="margin:0">{{ cl.call_type.replace('_', ' ')|capitalize }}</h2>
+    <span class="muted" style="font-size:13px">{{ cl.call_type }}.yaml · {{ cl.fingerprint }}</span></div>
+  <p class="muted" style="margin:4px 0 14px">{{ goals.get(cl.call_type, '') }}</p>
+  {% if not cl.stages %}<p class="muted">No stages defined yet.</p>{% endif %}
+  <div class="plan">
+    {% for s in cl.stages %}
+    <div class="st">
+      <h3><span class="n">{{ loop.index }}</span>{{ s.name }}
+        {% if not s.required %}<span class="opt">only if needed</span>{% endif %}
+        {% if not s.ordered %}<span class="opt">any time</span>{% endif %}</h3>
+      <div class="goal">{{ s.goal }}</div>
+      {% set checks = cl.checks|selectattr('stage', 'equalto', s.id)|list %}
+      {% if checks %}<div class="sub">Checks</div><ul>{% for c in checks %}<li>{{ c.description }} <span class="muted">· {{ c.weight|int }} pts</span></li>{% endfor %}</ul>{% endif %}
+      {% if s.reactions %}<div class="sub">Customer reactions we track</div><ul>{% for r in s.reactions %}<li>{{ r.label }}</li>{% endfor %}</ul>{% endif %}
+      {% if s.keywords %}<div class="sub">Fallback keywords</div><div class="kw">{% for k in s.keywords %}<span>{{ k }}</span>{% endfor %}</div>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% set overall = cl.checks|selectattr('stage', 'equalto', 'overall')|list %}
+  {% if overall %}
+  <div class="sub" style="margin-top:16px">Whole call</div>
+  <ul style="font-size:14px;margin:6px 0 0;padding-left:18px">{% for c in overall %}<li>{{ c.description }} <span class="muted">· {{ c.weight|int }} pts · {{ 'AI judge' if c.kind == 'llm' else 'measured' }}</span></li>{% endfor %}</ul>
+  {% endif %}
+</div>
+{% endfor %}
+{% endblock %}

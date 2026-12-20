@@ -1,0 +1,49 @@
+# A bad first call. Planted faults (Call Doctor should find all of them):
+#   - stiff, formal "written Tamil" opening; never says "Jeffi" or who is calling
+#   - pitches and states a price (Rs 1,990/month) before asking anything about the shop
+#   - t3: slow reply (2.8 s)              -> audio: slow_reply
+#   - t3: one long monologue turn          -> llm: too_long
+#   - t5: talks over the customer (0.9 s)  -> audio: interruption
+#   - t5: ignores "I'm busy, customers waiting" -> llm: ignored_customer
+#   - t7: slow reply (2.6 s)              -> audio: slow_reply
+#   - customer sentiment falls; ends with "call later" but agent sets no callback
+call_id: fc_bad
+call_type: first_call
+lead_in: 1.0
+turns:
+  - speaker: agent
+    gap: 0.0
+    roman: "Mathippirkuriya vaadikkaiyaalare, ungalukku oru mukkiyamaana vaniga vaaippu patri therivikka virumbugirom."
+    tamil: "மதிப்பிற்குரிய வாடிக்கையாளரே, உங்களுக்கு ஒரு முக்கியமான வணிக வாய்ப்பு பற்றி தெரிவிக்க விரும்புகிறோம்."
+  - speaker: customer
+    gap: 0.7
+    roman: "Yaaru pesradhu? Enna vishayam?"
+    tamil: "யாரு பேசறது? என்ன விஷயம்?"
+  - speaker: agent
+    gap: 2.8
+    roman: "Engal niruvanam ungal vanigathirku oru inaiyathalam uruvaakki tharugiradhu. Idhan moolam neengal adhiga vaadikkaiyaalargalai peralaam. Engal premium thittam maadham aayirathu thollaayirathu thonnooru rubaai mattume."
+    tamil: "எங்கள் நிறுவனம் உங்கள் வணிகத்திற்கு ஒரு இணையதளம் உருவாக்கித் தருகிறது. இதன் மூலம் நீங்கள் அதிக வாடிக்கையாளர்களைப் பெறலாம். எங்கள் பிரீமியம் திட்டம் மாதம் ஆயிரத்து தொள்ளாயிரத்து தொண்ணூறு ரூபாய் மட்டுமே."
+  - speaker: customer
+    gap: 0.6
+    roman: "Sir, naan ippo kadaila busy-a irukken. Customer nikkuraanga."
+    tamil: "சார், நான் இப்போ கடைல பிஸியா இருக்கேன். கஸ்டமர் நிக்குறாங்க."
+  - speaker: agent
+    gap: -0.9
+    roman: "Melum, engal thalathil neengal ungal porutkalai pattiyaliyidalaam, online panam peralaam, matrum palavum."
+    tamil: "மேலும், எங்கள் தளத்தில் நீங்கள் உங்கள் பொருட்களை பட்டியலிடலாம், ஆன்லைன் பணம் பெறலாம், மற்றும் பலவும்."
+  - speaker: customer
+    gap: 0.5
+    roman: "Aiyo, sonnen-la busy nu. Appuram koopdunga."
+    tamil: "அய்யோ, சொன்னேன்ல பிஸின்னு. அப்புறம் கூப்டுங்க."
+  - speaker: agent
+    gap: 2.6
+    roman: "Ungal virupathai therivikkavum. Neengal inaiya virumbugireergala?"
+    tamil: "உங்கள் விருப்பத்தை தெரிவிக்கவும். நீங்கள் இணைய விரும்புகிறீர்களா?"
+  - speaker: customer
+    gap: 0.6
+    roman: "Ippo venaam."
+    tamil: "இப்போ வேணாம்."
+  - speaker: agent
+    gap: 0.9
+    roman: "Nandri. Engal sevaiyai payanpaduthiyadharku nandri."
+    tamil: "நன்றி. எங்கள் சேவையை பயன்படுத்தியதற்கு நன்றி."

@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% import "_issue_macros.html" as im %}
+{% block title %}Issues · Call Doctor{% endblock %}
+{% block head %}
+{{ im.styles() }}
+<style>
+  .board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: start; }
+  .col { background: rgba(18,20,42,.6); border: 1px solid var(--line); border-radius: 16px; padding: 12px; min-height: 120px; }
+  .col h3 { margin: 2px 4px 10px; font-size: 14px; display: flex; gap: 8px; align-items: center; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .col h3 .n { background: var(--panel-3); color: var(--ink); border-radius: 999px; padding: 0 8px; font-size: 12px; }
+  .icard { display: block; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 12px; padding: 12px; margin-bottom: 10px; color: var(--ink); }
+  .icard:hover { border-color: var(--accent); text-decoration: none; }
+  .icard .t { font-weight: 600; line-height: 1.3; }
+  .icard .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0 10px; font-size: 12px; color: var(--muted); }
+  .col .none { color: var(--faint); font-size: 13px; text-align: center; padding: 18px 0; }
+  .found { display: grid; grid-template-columns: minmax(0, 1fr) 120px auto; gap: 12px; align-items: center; padding: 10px 4px; border-bottom: 1px solid var(--line); }
+  .found:last-child { border-bottom: 0; }
+  .found .t { font-weight: 600; }
+  .found .ex { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rbar { height: 8px; border-radius: 4px; background: var(--panel-3); overflow: hidden; }
+  .rbar i { display: block; height: 100%; background: linear-gradient(90deg, #fdb022, #f97066); }
+  .ai-card { background: var(--panel-2); border: 1px solid rgba(167,139,250,.35); border-radius: 14px; padding: 14px 16px; margin-top: 10px; }
+  .ai-card ul { margin: 6px 0 0; padding-left: 18px; font-size: 14px; }
+  .sig { display: inline-block; font-size: 12px; background: var(--panel-3); border-radius: 6px; padding: 0 7px; margin: 2px 4px 0 0; color: var(--muted); }
+  .head-actions { display: flex; gap: 8px; margin-left: auto; }
+  details.new summary { list-style: none; cursor: pointer; } details.new summary::-webkit-details-marker { display: none; }
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; margin-top: 14px; }
+  .form-grid .full { grid-column: 1 / -1; }
+  label.f { display: block; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
+  select, textarea, input[type=text] { width: 100%; background: var(--panel-2); color: var(--ink); border: 1px solid var(--line-2); border-radius: 10px; padding: 9px 12px; font: 14px "Outfit", system-ui; }
+  select:focus, textarea:focus, input:focus { outline: 0; border-color: var(--accent); }
+  .err { background: var(--high-bg); border: 1px solid rgba(249,112,102,.35); color: #fda29b; border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; }
+  @media (max-width: 1200px) { .board { grid-template-columns: 1fr 1fr; } }
+</style>
+{% endblock %}
+{% block body %}
+<div class="page-title">
+  <div><h1>Issues</h1><p>Problems with the agent, from found to fixed. A fix counts as done when new calls stop showing the problem.</p></div>
+  <div class="head-actions">
+    <details class="new" id="new"><summary class="btn primary">+ New issue</summary></details>
+  </div>
+</div>
+
+<div class="panel" id="new-form" hidden>
+  <h2>New issue</h2>
+  <form method="post" action="/issues">
+    <div class="form-grid">
+      <div class="full"><label class="f">What's the problem?</label><input type="text" name="title" required placeholder="e.g. Agent keeps pitching while the shop owner says they're busy"></div>
+      <div class="full"><label class="f">Details</label><textarea name="description" rows="3" placeholder="What happens, where you saw it, why it matters"></textarea></div>
+      <div><label class="f">Severity</label><select name="severity"><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select></div>
+      <div><label class="f">Stage</label><select name="stage"><option value="">Whole call</option>{% for sid, name in stage_names.items() %}<option value="{{ sid }}">{{ name }}</option>{% endfor %}</select></div>
+      <div class="full"><label class="f">How Call Doctor detects it (optional: needed to verify the fix automatically)</label>
+        <select name="signature"><option value="">Don't detect, I'll track it by hand</option>{% for s in known_sigs %}<option value="{{ s }}">{{ describe(s) }}</option>{% endfor %}</select></div>
+      <div class="full"><label class="f">Planned fix (optional)</label><textarea name="fix" rows="2" placeholder="e.g. Add to the prompt: if they say they're busy, ask for a callback time and end politely"></textarea></div>
+    </div>
+    <div style="margin-top:14px;display:flex;gap:8px"><button class="btn primary">Create issue</button><button type="button" class="btn" onclick="toggleNew()">Cancel</button></div>
+  </form>
+</div>
+
+{% if ai_error %}<div class="err">{{ ai_error }}</div>{% endif %}
+
+{% if ai %}
+<div class="panel">
+  <h2>Claude's issue list <span class="muted" style="font-weight:500;font-size:14px">· {{ ai.issues|length }} issues, grouped by root cause</span></h2>
+  {% for a in ai.issues %}
+  <div class="ai-card">
+    <div style="display:flex;gap:10px;align-items:center">
+      <span class="pill sev-{{ a.severity }}">{{ a.severity }}</span><b>{{ a.title }}</b>
+      <form method="post" action="/issues/ai/accept" style="margin:0 0 0 auto"><input type="hidden" name="payload" value="{{ a.model_dump_json() }}"><button class="btn small primary">Track</button></form>
+    </div>
+    <div style="margin-top:6px;font-size:14px">{{ a.description }}</div>
+    <div style="margin-top:6px;font-size:14px"><b>Fix:</b> {{ a.fix }}</div>
+    <ul>{% for t in a.tasks %}<li>{{ t }}</li>{% endfor %}</ul>
+    <div style="margin-top:6px">{% for s in a.signatures %}<span class="sig">{{ describe(s) }}</span>{% endfor %}</div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="board">
+  {% for key, label, items in columns %}
+  <div class="col">
+    <h3>{{ label }} <span class="n">{{ items|length }}</span></h3>
+    {% for i in items %}
+    <a class="icard" href="/issues/{{ i.id }}">
+      <div class="t">{{ i.title }}</div>
+      <div class="meta"><span class="pill sev-{{ i.severity }}">{{ i.severity }}</span>
+        {% if i.stage %}<span>{{ stage_names.get(i.stage, i.stage) }}</span>{% endif %}
+        {% if i.signatures %}<span>· in {{ i.calls_affected }}/{{ i.calls_total }} calls</span>{% endif %}
+        {% if i.tasks %}<span>· {{ i.tasks|selectattr('done')|list|length }}/{{ i.tasks|length }} steps</span>{% endif %}
+        {{ im.verify_badge(i) }}</div>
+      {{ im.steps(i) }}
+    </a>
+    {% else %}
+    <div class="none">{{ 'Nothing here' if key != 'open' else 'No open issues. Track one below.' }}</div>
+    {% endfor %}
+  </div>
+  {% endfor %}
+</div>
+{% if wont_fix %}<p class="muted" style="font-size:13px">Won't fix: {% for i in wont_fix %}<a href="/issues/{{ i.id }}">{{ i.title }}</a>{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+
+<div class="panel" style="margin-top:18px">
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+    <div><h2 style="margin:0">Problems found in your calls</h2>
+      <p class="muted" style="margin:2px 0 0;font-size:14px">Call Doctor scans every analysed call. These aren't tracked yet.</p></div>
+    {% if candidates %}
+    <div class="head-actions">
+      <form method="post" action="/issues/ai" style="margin:0"><button class="btn" title="Claude merges these by root cause and writes a fix and steps for each">✦ Group with AI</button></form>
+      <form method="post" action="/issues/track-all" style="margin:0"><button class="btn">Track all {{ candidates|length }}</button></form>
+    </div>
+    {% endif %}
+  </div>
+  {% for c in candidates %}
+  <div class="found">
+    <div style="min-width:0">
+      <div><span class="pill sev-{{ c.severity }}">{{ c.severity }}</span> <span class="t">{{ c.title }}</span></div>
+      {% if c.examples %}{% set e = c.examples[0] %}<div class="ex">{{ e.call_id }}{% if e.turn_id %} {{ e.turn_id }}{% endif %}: {{ e.note }}{% if e.text %} · “{{ e.text }}”{% endif %}</div>{% endif %}
+    </div>
+    <div><div class="rbar"><i style="width:{{ 100 * c.calls / c.total }}%"></i></div><div class="muted" style="font-size:12px;margin-top:3px">{{ c.calls }} of {{ c.total }} calls</div></div>
+    <form method="post" action="/issues/track" style="margin:0"><input type="hidden" name="signature" value="{{ c.signature }}"><button class="btn small">Track</button></form>
+  </div>
+  {% else %}
+  <div class="empty" style="padding:20px">Nothing new. Every problem found is tracked (or no calls have problems).</div>
+  {% endfor %}
+</div>
+
+<script>
+  const form = document.getElementById("new-form");
+  window.toggleNew = () => { form.hidden = !form.hidden; if (!form.hidden) form.querySelector("input").focus(); };
+  document.querySelector("#new summary").onclick = (e) => { e.preventDefault(); toggleNew(); };
+  if (location.hash === "#new") toggleNew();
+</script>
+{% endblock %}
