@@ -359,8 +359,14 @@ class AIIssue(BaseModel):
     tasks: list[str] = Field(description="2-4 short steps for the team to complete the fix")
 
 
+class AIAddition(BaseModel):
+    issue_id: int = Field(description="id of an EXISTING issue that already covers this root cause")
+    signatures: list[str] = Field(description="signature strings (copied exactly) to add to that issue")
+
+
 class AIIssues(BaseModel):
-    issues: list[AIIssue]
+    issues: list[AIIssue] = Field(description="new issues, only for root causes no existing issue covers")
+    additions: list[AIAddition] = Field(default=[], description="findings that belong to an existing issue")
 
 
 AI_SYSTEM = """\
@@ -373,13 +379,20 @@ example lines. Merge findings that share one root cause into one issue (list all
 their signatures), drop nothing important, and order issues by impact on the call \
 goal. Each issue is a problem with the agent, not with a customer. Fixes must be \
 things the team can do: change the prompt, a script line, the call flow, or voice \
-settings. Copy signature strings exactly."""
+settings. Copy signature strings exactly.
+
+Issues the team already tracks are listed too. If a finding has the same root \
+cause as one of them, add it to that issue (additions) instead of making a new one."""
 
 
-def ai_group(cands: list[Candidate], call_goal: str) -> AIIssues:
+def ai_group(cands: list[Candidate], call_goal: str, existing: list[dict] = ()) -> AIIssues:
     from . import llm
 
     lines = [f"Call goal: {call_goal}", ""]
+    if existing:
+        lines.append("Issues already tracked:")
+        lines += [f"- issue {e['id']}: {e['title']} ({e['status']})" for e in existing]
+        lines += ["", "New findings:"]
     for c in cands:
         lines.append(f"- signature {c.signature} | {c.title} | severity {c.severity} | "
                      f"in {c.calls} of {c.total} calls")
@@ -392,4 +405,8 @@ def ai_group(cands: list[Candidate], call_goal: str) -> AIIssues:
     for i in out.issues:                         # never trust made-up signatures
         i.signatures = [s for s in i.signatures if s in known]
     out.issues = [i for i in out.issues if i.signatures]
+    ids = {e["id"] for e in existing}
+    for a in out.additions:
+        a.signatures = [s for s in a.signatures if s in known]
+    out.additions = [a for a in out.additions if a.issue_id in ids and a.signatures]
     return out

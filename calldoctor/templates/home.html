@@ -20,6 +20,14 @@
   .tile .sub { font-size: 12px; color: var(--faint); }
   .tile.big .val { font-size: 38px; }
   .tile .key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 7px; }
+  .aiput { display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: 4px 18px; background: var(--panel);
+           border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; margin-bottom: 14px; }
+  .aiput.bad { border-color: rgba(255,107,107,.45); }
+  .aiput .lab { font-size: 13px; font-weight: 600; display: flex; align-items: center; }
+  .aiput .val { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .aiput .val small { font-size: 14px; color: var(--muted); }
+  .aiput .sub { font-size: 13px; color: var(--muted); }
+  .aiput .ex { grid-column: 1 / -1; font-size: 13px; color: var(--muted); }
   .grid2 { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; }
   .ch-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
   .ch-head h2 { margin: 0; font-size: 16px; } .ch-head .muted { font-size: 13px; }
@@ -83,6 +91,12 @@
   <div class="tile big"><div class="lab"><i class="key c-miss"></i>Declined {{ mx.info('declined') }}</div><div class="val">{{ pct(k.decline_rate) }}</div><div class="sub">{{ k.outcomes.get('negative', 0) }} of {{ k.calls }} calls</div></div>
   <div class="tile big"><div class="lab"><i class="key c-prob"></i>Undecided {{ mx.info('undecided') }}</div><div class="val">{{ pct(und / k.calls) }}</div><div class="sub">{{ und }} of {{ k.calls }} calls</div></div>
   <div class="tile big"><div class="lab">Next step secured {{ mx.info('next_step', right=true) }}</div><div class="val">{{ pct(k.next_step_rate) }}</div><div class="sub">accepted or call later</div></div>
+</div>
+<div class="aiput {{ 'bad' if k.ai_putoff_rate > 0 }}">
+  <div class="lab">Put off by the AI voice {{ mx.info('ai_putoff') }}</div>
+  <div class="val">{{ pct(k.ai_putoff_rate) }}</div>
+  <div class="sub">{{ k.ai_dislike }} call{{ 's' if k.ai_dislike != 1 }} where the customer objected to talking to an AI · {{ k.early_hangups }} hung up within 30 s with no answer</div>
+  {% if k.ai_examples %}<div class="ex">{% for cid, said in k.ai_examples[:3] %}<a href="/calls/{{ cid }}">{{ cid }}</a>: “{{ said }}”{% if not loop.last %} · {% endif %}{% endfor %}</div>{% endif %}
 </div>
 <div class="outbar">
   {% for key, lab, cls in OUTCOMES if k.outcomes.get(key) %}

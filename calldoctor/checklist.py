@@ -18,6 +18,12 @@ from .models import AudioMetrics, Call, CheckResult, CheckVerdict
 CAMPAIGNS_DIR = Path(__file__).resolve().parent.parent / "campaigns"
 
 
+# Customers who don't want to talk to an AI voice: tracked in every campaign (see insights.dislikes_ai).
+AI_DISLIKE_ID = "dislikes_ai"
+AI_DISLIKE_KEYWORDS = ["robot", "machine", "recording", "recorded", "computer", "ai-a", "ai thaana",
+                       "manushan illaya", "aal illaya", "aala pesa", "real person", "human", "automatic"]
+
+
 class ReactionDef(BaseModel):
     id: str
     label: str

@@ -81,6 +81,10 @@ class KPIs(BaseModel):
     objections_seen: int = 0
     objections_well: int = 0
     median_p90_reply: Optional[float] = None
+    ai_dislike: int = 0                       # customer said they don't want an AI / asked if it's a machine
+    early_hangups: int = 0                    # ended within 30 s with no outcome
+    ai_putoff_rate: float = 0                 # calls with either of the two
+    ai_examples: list[tuple[str, str]] = []   # (call_id, what the customer said)
     funnel: list[StageKPI] = []
     scores: list[tuple[str, str, float]] = []   # (call_id, created_at, score), oldest first
     versions: list[VersionKPI] = []
@@ -92,6 +96,25 @@ def outcome_of(r: Report, plan: Checklist) -> str:
     order = {t.id: i for i, t in enumerate(r.turns)}
     found = sorted((order.get(x.turn_id, 0), kinds[x.reaction_id]) for x in r.reactions if x.reaction_id in kinds)
     return found[-1][1] if found else "none"
+
+
+EARLY_HANGUP_SECONDS = 30
+_AI_WORDS = re.compile(r"\b(robot|machine|recording|recorded|computer|ai-a|ai thaana|manushan illaya|aal illaya|"
+                       r"aala pesa|real person|human|automatic)\b", re.I)
+
+
+def dislikes_ai(r: Report) -> bool:
+    """The customer showed they don't want to talk to an AI voice: the judge (or keywords) say so."""
+    from .checklist import AI_DISLIKE_ID
+
+    return (any(x.reaction_id == AI_DISLIKE_ID for x in r.reactions)
+            or any(t.speaker == "customer" and _AI_WORDS.search(t.text) for t in r.turns))
+
+
+def hung_up_early(r: Report, plan: Checklist) -> bool:
+    """Call over within 30 s with no outcome: often the customer hanging up on hearing the AI voice."""
+    end = r.audio.duration or max((t.end for t in r.turns), default=0)
+    return 0 < end < EARLY_HANGUP_SECONDS and outcome_of(r, plan) == "none"
 
 
 def delivered(r: Report) -> Optional[bool]:
@@ -158,6 +181,13 @@ def kpis(reps: list[Report], plan: Checklist) -> KPIs:
     k.objections_seen, k.objections_well = len(judged), sum(x.agent_handled == "well" for x in judged)
     p90s = [r.audio.p90_agent_delay for r in reps if r.audio.p90_agent_delay is not None]
     k.median_p90_reply = round(median(p90s), 2) if p90s else None
+    dis = {r.call_id for r in reps if dislikes_ai(r)}
+    early = {r.call_id for r in reps if hung_up_early(r, plan)}
+    k.ai_dislike, k.early_hangups, k.ai_putoff_rate = len(dis), len(early), len(dis | early) / n
+    for r in reps:
+        if r.call_id in dis:
+            t = next((t for t in r.turns if t.speaker == "customer" and _AI_WORDS.search(t.text)), None)
+            k.ai_examples.append((r.call_id, t.text if t else "(found by the AI judge)"))
 
     for s in plan.stages:
         got = [st for r in reps if r.plan for st in r.plan.stages if st.stage_id == s.id]
@@ -222,6 +252,12 @@ METRICS = {
     "objections": ("Of the customer's objections, the share the agent's next turn handled well. Judged by the AI, "
                    "so it's empty while the AI judge is unavailable.",
                    "Add an example answer for each objection in instruction.md's Objections list."),
+    "ai_putoff": ("Calls where the customer didn't want to talk to an AI: they asked if it's a machine or a "
+                  "recording, called it a robot, or asked for a real person (found by the AI judge, and by those "
+                  "words in the transcript), plus calls that ended within 30 seconds with no answer either way, "
+                  "which is often a hang-up on hearing the voice.",
+                  "Say early and honestly that it's Jeffi Stores' assistant, sound natural (colloquial Tanglish, "
+                  "short turns, no talking over), and offer a call from a person. Add that to instruction.md's Objections."),
     "reply_speed": ("How long the customer waits for the agent to start replying: the 90th-percentile wait in each "
                     "call, median across calls.",
                     "Target 1.5 s or less. Technical: model speed, when text-to-speech starts, end-of-speech timeout."),
@@ -300,12 +336,18 @@ def sync_issues(campaign: str, reps: list[Report], plan: Checklist, log=print) -
     if not cands:
         return None
     try:
-        grouped = issues.ai_group(cands, plan.goal)
+        open_rows = [dict(r) for r in rows if r["status"] in OPEN]
+        grouped = issues.ai_group(cands, plan.goal, open_rows)
+        by_id = {r["id"]: r for r in open_rows}
+        for a in grouped.additions:               # same root cause as an issue already open: add to it
+            row = by_id[a.issue_id]
+            store.update_issue(a.issue_id, signatures=json.dumps(json.loads(row["signatures"]) + a.signatures))
         for i in grouped.issues:
             store.create_issue(campaign=campaign, title=i.title, description=i.description, severity=i.severity,
                                stage=i.stage, signatures=json.dumps(i.signatures), fix=i.fix, source="ai",
                                tasks=json.dumps([{"text": t, "done": False} for t in i.tasks]))
-        log(f"[{campaign}] Claude grouped {len(cands)} problems into {len(grouped.issues)} issues")
+        log(f"[{campaign}] Claude grouped {len(cands)} problems: {len(grouped.issues)} new issue(s), "
+            f"{len(grouped.additions)} added to existing ones")
         return None
     except (anthropic.APIError, RuntimeError) as e:
         n = _group_by_stage(campaign, cands, rows, names)

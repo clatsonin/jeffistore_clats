@@ -160,3 +160,24 @@ def test_instruction_format(client):
     assert "INSTRUCTION_FORMAT" not in {c.id for c in campaigns.list_campaigns()}
     assert "Start from the format" in client.get("/campaigns/new").text
     assert client.get("/campaigns/format.md").text == text
+
+def test_dislike_of_ai_voice_is_measured(client):
+    from calldoctor.models import CustomerReaction, Turn
+    plan = checklist.load_plan("website_proposal")
+    assert any(x.id == checklist.AI_DISLIKE_ID for s in plan.stages for x in s.reactions)
+    reps = web.all_reports("website_proposal")
+    r = reps[0].model_copy(deep=True)
+    r.turns = r.turns + [Turn(id="tx", speaker="customer", start=r.turns[-1].end + 1, end=r.turns[-1].end + 3,
+                              text="Idhu machine-a pesuradhu? Real person kitta pesanum")]
+    assert insights.dislikes_ai(r) and not insights.dislikes_ai(reps[1])
+    short = reps[1].model_copy(deep=True)
+    short.turns, short.reactions = short.turns[:2], []
+    short.audio = short.audio.model_copy(update={"duration": short.turns[-1].end})
+    assert insights.hung_up_early(short, plan)
+    k = insights.kpis([r, short] + reps[2:], plan)
+    assert k.ai_dislike == 1 and k.early_hangups == 1 and k.ai_examples[0][0] == r.call_id
+    assert "Put off by the AI voice" in client.get("/").text
+    # new campaigns track it too, even without an objections section
+    o = campaigns.parse_outline("# X\nGoal: g\n\n## Call flow\n1. **Intro**: hi (keywords: vanakkam)\n")
+    p2 = campaigns.plan_from_outline("x", o)
+    assert any(x.id == checklist.AI_DISLIKE_ID for s in p2.stages for x in s.reactions)

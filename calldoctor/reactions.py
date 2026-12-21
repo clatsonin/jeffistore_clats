@@ -251,7 +251,7 @@ def _add_llm_insights(tree: ReactionTree, cl: Checklist) -> None:
         return
     try:
         out = llm._cached_parse("insights", INSIGHT_SYSTEM, "\n".join(lines), _InsightOutput, effort="medium")
-    except anthropic.APIError as e:
+    except (anthropic.APIError, llm.AIUnavailable) as e:
         tree.warning = f"Summaries are basic counts because Claude is unavailable ({llm.why_unavailable(e)})."
         return
     by_id = {s.stage_id: s for s in out.stages}

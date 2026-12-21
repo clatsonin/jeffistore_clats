@@ -16,14 +16,25 @@ Design notes
 * Prompts carry a version string; it's saved with each report so judge/human
   agreement numbers are never mixed across prompt versions.
 
-Authentication: the client picks up `ant auth login` automatically
-(or ANTHROPIC_API_KEY if you set one).
+Where the AI runs (CALLDOCTOR_AI):
+* "claude-code" (the default when Claude Code is installed): each request runs
+  `claude -p` in print mode, so it uses the Claude Code plan you're signed in
+  with, not API credits. Tools, plugins, connectors and settings are all
+  switched off for these runs, so each request carries only our prompt
+  (about a thousand tokens of overhead instead of hundreds of thousands).
+* "off": no AI at all (the tests use this; everything falls back to keywords).
+* "api": the Anthropic API, authenticated by `ant auth login` or
+  ANTHROPIC_API_KEY. Needs API credits on that account.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 from statistics import median
 
@@ -33,7 +44,7 @@ from .checklist import Checklist
 from .models import AudioMetrics, Call, CheckResult, Flag, JudgeOutput, SuggestOutput
 
 MODEL = "claude-opus-5-5"
-JUDGE_PROMPT_VERSION = "judge-v4"   # v2: call-plan stages, not-applicable checks; v3: customer reactions; v4: campaign goal from the plan
+JUDGE_PROMPT_VERSION = "judge-v5"   # v2: call-plan stages, not-applicable checks; v3: customer reactions; v4: campaign goal from the plan
 SUGGEST_PROMPT_VERSION = "suggest-v1"
 CACHE_DIR = Path(__file__).resolve().parent.parent / "data" / "llm_cache"
 
@@ -83,7 +94,9 @@ stage can come up more than once; leave out stages that never happened.
 For every CUSTOMER turn, record how they reacted: pick the reaction id from the \
 list given for the stage that turn is in (or "other"), say whether it is a \
 question and, if so, the question in plain English, and whether the agent's next \
-turn handled it well or poorly.
+turn handled it well or poorly. If the customer shows they dislike talking to an AI \
+voice (asks whether it's a machine, a robot or a recording, says the voice sounds \
+robotic, or wants a real person), use the reaction id "dislikes_ai", whatever the stage.
 
 Finally, give a verdict for each checklist item listed, citing the turn ids that \
 are your evidence. If a check's situation never came up (for example the \
@@ -118,12 +131,66 @@ def client() -> anthropic.Anthropic:
     return _client
 
 
+class AIUnavailable(RuntimeError):
+    """The AI couldn't answer (not signed in, usage limit reached, timed out ...)."""
+
+
+def claude_code_exe() -> str | None:
+    """The Claude Code executable. On Windows the npm 'claude' is a script wrapper, so use the real exe."""
+    npm = Path(os.environ.get("APPDATA", "")) / "npm" / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
+    if npm.exists():
+        return str(npm)
+    return shutil.which("claude.exe") or shutil.which("claude")
+
+
+def backend() -> str:
+    want = os.environ.get("CALLDOCTOR_AI", "").strip().lower()
+    if want in ("api", "claude-code", "off"):
+        return want
+    return "claude-code" if claude_code_exe() else "api"
+
+
+def _via_claude_code(kind: str, system: str, user: str, schema, effort: str):
+    exe = claude_code_exe()
+    if not exe:
+        raise AIUnavailable("Claude Code isn't installed on this machine")
+    # A clean environment: no settings, plugins, connectors, skills or tools, just our prompt.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDECODE", "CLAUDE_CODE"))}
+    with tempfile.TemporaryDirectory() as tmp:
+        sys_file = Path(tmp) / "system.txt"
+        sys_file.write_text(system, encoding="utf-8")
+        try:
+            p = subprocess.run(
+                [exe, "-p", "--output-format", "json", "--json-schema", json.dumps(schema.model_json_schema()),
+                 "--system-prompt-file", str(sys_file), "--model", "opus", "--effort", effort,
+                 "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+                 "--disable-slash-commands", "--setting-sources", ""],
+                input=user, capture_output=True, text=True, encoding="utf-8", env=env, cwd=tmp, timeout=900)
+        except subprocess.TimeoutExpired:
+            raise AIUnavailable(f"{kind}: Claude Code took longer than 15 minutes")
+    try:
+        out = json.loads(p.stdout)
+    except ValueError:
+        raise AIUnavailable(f"{kind}: Claude Code failed: {(p.stderr or p.stdout).strip()[:300]}")
+    if out.get("is_error") or out.get("structured_output") is None:
+        raise AIUnavailable(f"{kind}: Claude Code: {str(out.get('result') or out.get('subtype'))[:300]}")
+    return schema.model_validate(out["structured_output"])
+
+
 def _cached_parse(kind: str, system: str, user: str, schema, effort: str):
     """Call Claude with structured output, caching the result by request hash."""
     key = hashlib.sha256(json.dumps([MODEL, kind, system, user, effort]).encode()).hexdigest()[:20]
     path = CACHE_DIR / f"{kind}-{key}.json"
     if path.exists():
         return schema.model_validate_json(path.read_text(encoding="utf-8"))
+
+    if backend() == "off":
+        raise AIUnavailable("AI is switched off (CALLDOCTOR_AI=off)")
+    if backend() == "claude-code":
+        out = _via_claude_code(kind, system, user, schema, effort)
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        path.write_text(out.model_dump_json(indent=2), encoding="utf-8")
+        return out
 
     resp = client().beta.messages.parse(
         model=MODEL,
@@ -151,6 +218,8 @@ def why_unavailable(e: Exception) -> str:
     msg = str(getattr(e, "message", e))
     if "credit balance" in msg:
         return "the Anthropic account has no API credits"
+    if "limit" in msg.lower() and backend() == "claude-code":
+        return "the Claude Code plan's usage limit was reached; it resets later"
     return msg if len(msg) < 160 else msg[:157] + "..."
 
 

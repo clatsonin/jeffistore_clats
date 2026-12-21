@@ -75,6 +75,7 @@ stages:
       - {id: call_later, label: Asks to be called later, keywords: [appuram koopd, naalaikku, later], outcome: callback}
       - {id: suspicious, label: Suspects a scam, keywords: [scam, fraud, nambikkai, otp]}
       - {id: why_need, label: Questions the need, keywords: [edhukku]}
+      - {id: dislikes_ai, label: Doesn't want to talk to an AI, keywords: [robot, machine, recording, recorded, computer, ai-a, ai thaana, manushan illaya, aal illaya, aala pesa, real person, human, automatic], outcome: negative}
 
   - id: close
     name: Close

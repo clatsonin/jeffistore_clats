@@ -201,6 +201,21 @@ def _objection_outcome(label: str) -> Optional[str]:
     return None
 
 
+def _with_ai_dislike(stages: list[StageDef]) -> list[StageDef]:
+    """Every campaign tracks customers who don't want to talk to an AI voice, in its any-time stage."""
+    from .checklist import AI_DISLIKE_ID, AI_DISLIKE_KEYWORDS
+
+    anytime = next((s for s in stages if not s.ordered), None)
+    if anytime is None:
+        anytime = StageDef(id="objections", name="Objections", required=False, ordered=False,
+                           goal="Acknowledge the customer's concern and answer it, or offer a callback.", keywords=[])
+        stages.append(anytime)
+    if not any(x.id == AI_DISLIKE_ID for x in anytime.reactions):
+        anytime.reactions.append(ReactionDef(id=AI_DISLIKE_ID, label="Doesn't want to talk to an AI",
+                                             keywords=list(AI_DISLIKE_KEYWORDS), outcome="negative"))
+    return stages
+
+
 def plan_from_outline(cid: str, o: Outline) -> Checklist:
     if not o.stages:
         raise ValueError("instruction.md has no numbered 'Call flow' list, so stages can't be read from it. "
@@ -232,7 +247,7 @@ def plan_from_outline(cid: str, o: Outline) -> Checklist:
             continue                                  # measured from the audio / the intro rule
         checks.append(CheckDef(id="_".join(slug(r).split("_")[:4]), kind="llm", weight=10, description=r.rstrip("."), guidance=r))
     return Checklist(version=1, campaign=cid, name=o.title, goal=o.goal, source="outline",
-                     stages=stages, checks=_dedupe(checks))
+                     stages=_with_ai_dislike(stages), checks=_dedupe(checks))
 
 
 def _dedupe(checks: list[CheckDef]) -> list[CheckDef]:
@@ -315,7 +330,7 @@ def _plan_from_draft(cid: str, d: PlanDraft) -> Checklist:
                         description=c.description, guidance=c.guidance)
                for c in d.checks if slug(c.id) not in RULES]
     return Checklist(version=1, campaign=cid, name=d.name, goal=d.goal, source="ai",
-                     questions=d.questions, stages=stages, checks=_dedupe(checks))
+                     questions=d.questions, stages=_with_ai_dislike(stages), checks=_dedupe(checks))
 
 
 def generate_plan(cid: str, use_ai: bool = True) -> tuple[Checklist, Optional[str]]:

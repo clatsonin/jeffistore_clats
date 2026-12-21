@@ -147,3 +147,19 @@ def test_auto_issues_by_stage_without_claude(client, monkeypatch):
     client.post(f"/issues/{rows[0]['id']}/delete")
     insights.refresh("website_proposal", log=lambda *_: None)
     assert len(store.list_issues("website_proposal")) == len(rows) - 1
+
+
+def test_claude_adds_to_existing_issues_instead_of_duplicating(client, monkeypatch):
+    iid = store.create_issue(campaign="website_proposal", title="Skips intro", severity="high", stage="intro",
+                             signatures=json.dumps(["missed:intro"]), source="ai")
+    seen = {}
+    def fake(kind, system, user, schema, effort):
+        seen["user"] = user
+        return issues.AIIssues(issues=[], additions=[
+            issues.AIAddition(issue_id=iid, signatures=["missed:discovery", "made:up"]),
+            issues.AIAddition(issue_id=999, signatures=["missed:pricing"])])
+    monkeypatch.setattr(llm, "_cached_parse", fake)
+    insights.refresh("website_proposal", log=lambda *_: None)
+    assert f"issue {iid}: Skips intro" in seen["user"]
+    assert json.loads(store.get_issue(iid)["signatures"]) == ["missed:intro", "missed:discovery"]
+    assert len(store.list_issues("website_proposal")) == 1
