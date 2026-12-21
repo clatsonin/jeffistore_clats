@@ -70,6 +70,15 @@ def get(cid: str) -> Optional[Campaign]:
     return c
 
 
+FORMAT_FILE = "INSTRUCTION_FORMAT.md"
+
+
+def instruction_format() -> str:
+    """The documented instruction.md format new campaigns start from."""
+    p = CAMPAIGNS_DIR / FORMAT_FILE
+    return p.read_text(encoding="utf-8") if p.exists() else ""
+
+
 def list_campaigns() -> list[Campaign]:
     if not CAMPAIGNS_DIR.exists():
         return []
@@ -154,7 +163,7 @@ DEFAULT_CLOSE_REACTIONS = [
     ReactionDef(id="agrees", label="Agrees", keywords=["ok", "sari", "pannunga", "seri"], outcome="positive"),
     ReactionDef(id="declines", label="Declines", keywords=["venaam", "vendaam", "no thanks"], outcome="negative"),
     ReactionDef(id="callback", label="Asks for a callback", keywords=["naalaikku", "aprom", "later", "koopdunga"],
-                outcome="neutral"),
+                outcome="callback"),
     ReactionDef(id="non_committal", label="Non-committal", keywords=["paakalaam", "yosichu", "solren"],
                 outcome="neutral"),
 ]
@@ -182,6 +191,16 @@ _TIMING_RULE = re.compile(r"talk over|interrupt|reply within|replies within|resp
 _INTRO_RULE = re.compile(r"first\s+(\d+)\s*s(?:ec(?:ond)?s?)?\b", re.I)
 
 
+def _objection_outcome(label: str) -> Optional[str]:
+    """If the call ends on this objection, how did it end? Read from the objection's wording."""
+    low = label.lower()
+    if any(w in low for w in ("busy", "later", "family", "another time", "callback", "call back", "think")):
+        return "callback"
+    if any(w in low for w in ("not interested", "no thanks", "refuse", "declin")):
+        return "negative"
+    return None
+
+
 def plan_from_outline(cid: str, o: Outline) -> Checklist:
     if not o.stages:
         raise ValueError("instruction.md has no numbered 'Call flow' list, so stages can't be read from it. "
@@ -193,7 +212,8 @@ def plan_from_outline(cid: str, o: Outline) -> Checklist:
             id="objections", name="Objections", required=False, ordered=False,
             goal="Acknowledge the customer's concern and answer it, or offer a callback.",
             keywords=sorted({k for x in o.objections for k in x.keywords}),
-            reactions=[ReactionDef(id=slug(x.label)[:24], label=x.label, keywords=x.keywords) for x in o.objections]))
+            reactions=[ReactionDef(id=slug(x.label)[:24], label=x.label, keywords=x.keywords,
+                                   outcome=_objection_outcome(x.label)) for x in o.objections]))
     intro = next((int(m.group(1)) for r in o.rules if (m := _INTRO_RULE.search(r))), None)
     brand = [w.lower() for w in o.brand.split()[:1]]
     checks = _rule_checks(stages[0].id, intro, brand)
@@ -232,8 +252,8 @@ class DraftReaction(BaseModel):
     id: str = Field(description="snake_case id, e.g. 'asks_cost'")
     label: str = Field(description="short label, e.g. 'Asks what it costs'")
     keywords: list[str] = Field(description="romanized Tamil/Tanglish words a customer would say, for keyword fallback")
-    outcome: Optional[Literal["positive", "negative", "neutral"]] = Field(
-        default=None, description="only for reactions that END the call: did the call reach its goal?")
+    outcome: Optional[Literal["positive", "callback", "negative", "neutral"]] = Field(
+        default=None, description="for reactions that can END the call: positive = accepted the offer, callback = asked to be called at another time, negative = declined, neutral = undecided")
 
 
 class DraftStage(BaseModel):
@@ -273,7 +293,8 @@ Make:
 - stages in the intended order, each with its goal, keywords and the typical ways \
 customers respond (reactions). Put objections that can come up anywhere into one \
 stage with required=false and ordered=false. Mark the reactions of the last stage \
-with an outcome (positive = the call goal was reached).
+with an outcome (positive = accepted, callback = call me another time, negative = declined, \
+neutral = undecided). Also mark "busy / call later" objections as callback.
 - checks a reviewer can judge from a transcript, one per thing the instruction \
 asks for. Don't add checks for reply speed, interruptions or talk share.
 - questions: gaps, contradictions or risky points in the instruction worth \

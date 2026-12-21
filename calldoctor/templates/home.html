@@ -1,49 +1,64 @@
 {% extends "base.html" %}
-{% import "_issue_macros.html" as im %}
+{% import "_metrics.html" as mx %}
 {% block title %}KPIs · {{ campaign.name }} · Call Doctor{% endblock %}
 {% block head %}
-{{ im.styles() }}
+{{ mx.styles() }}
 <style>
   .head { display: flex; align-items: flex-end; gap: 16px; margin-bottom: 18px; flex-wrap: wrap; }
   .head h1 { font-size: 30px; letter-spacing: -.01em; }
   .head p { margin: 4px 0 0; color: var(--muted); max-width: 760px; }
   .head .btn { margin-left: auto; }
-  .tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .sec { margin: 26px 0 12px; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .sec h2 { margin: 0; font-size: 19px; } .sec .muted { font-size: 13.5px; }
+  .tiles { display: grid; gap: 12px; margin-bottom: 14px; }
+  .t5 { grid-template-columns: repeat(5, minmax(0, 1fr)); } .t3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .t6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .tile { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
-  .tile .lab { font-size: 12.5px; color: var(--muted); }
+  .tile .lab { font-size: 12.5px; color: var(--muted); display: flex; align-items: center; }
   .tile .val { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; margin-top: 2px; }
+  .tile .val small { font-size: 15px; font-weight: 600; color: var(--muted); margin-left: 2px; }
   .tile .sub { font-size: 12px; color: var(--faint); }
-  .grid2 { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; }
-  .ch-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
-  .ch-head h2 { margin: 0; } .ch-head .muted { font-size: 13px; }
-  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-bottom: 10px; }
+  .tile.big .val { font-size: 38px; }
+  .tile .key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 7px; }
+  .grid2 { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; }
+  .ch-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .ch-head h2 { margin: 0; font-size: 16px; } .ch-head .muted { font-size: 13px; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
-  /* horizontal bars: thin, rounded data-ends, 2px surface gaps between segments */
-  .hrow { display: grid; grid-template-columns: 130px minmax(0, 1fr) 84px; gap: 12px; align-items: center; padding: 5px 0; font-size: 14px; }
-  .hrow .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .hrow .num { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; }
-  .track { display: flex; gap: 2px; height: 14px; background: var(--panel-2); border-radius: 4px; overflow: hidden; }
-  .seg { height: 100%; }
-  .seg:first-child { border-radius: 4px 0 0 4px; } .seg:last-child { border-radius: 0 4px 4px 0; } .seg:only-child { border-radius: 4px; }
-  .seg:hover { filter: brightness(1.2); }
   .c-good { background: var(--pass); } .c-prob { background: var(--medium); } .c-miss { background: var(--high); }
-  .c-none { background: #5d6285; } .c-bar { background: #338ced; }
-  .outbar { display: flex; gap: 2px; height: 30px; border-radius: 6px; overflow: hidden; margin: 4px 0 12px; }
+  .c-none { background: #5d6285; } .c-cb, .c-bar { background: #338ced; }
+  .outbar { display: flex; gap: 2px; height: 30px; border-radius: 6px; overflow: hidden; margin: 2px 0 10px; }
   .outbar .seg { display: grid; place-items: center; font-size: 12.5px; font-weight: 700; color: #0b0c18; min-width: 0; overflow: hidden; }
-  .prob { display: grid; grid-template-columns: minmax(0, 1fr) 120px 40px; gap: 12px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
-  .prob:last-child { border-bottom: 0; }
-  .prob .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .iss { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 18px; align-items: center; padding: 10px 4px; border-bottom: 1px solid var(--line); color: var(--ink); }
-  .iss:last-child { border-bottom: 0; } .iss:hover { text-decoration: none; background: rgba(255,255,255,.02); }
-  .iss .t { font-weight: 600; } .iss .m { font-size: 13px; color: var(--muted); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 2px; }
+  .outbar .seg:hover { filter: brightness(1.15); }
+  /* plan steps: thin bar with a rounded data-end */
+  .step { display: grid; grid-template-columns: 150px minmax(0, 1fr) 46px minmax(0, 1.3fr); gap: 14px; align-items: center;
+          padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .step:last-child { border-bottom: 0; }
+  .step .name { font-weight: 600; } .step .name small { display: block; font-weight: 400; font-size: 11.5px; color: var(--faint); }
+  .track { height: 10px; background: var(--panel-2); border-radius: 4px; overflow: hidden; }
+  .fill { height: 100%; border-radius: 0 4px 4px 0; }
+  .step .pct { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .step .why { font-size: 13px; color: var(--muted); }
+  .step .why b { color: var(--ink); font-weight: 600; }
   .trend svg { width: 100%; height: auto; display: block; }
   .trend .dot:hover { r: 7; }
+  table.ver { width: 100%; border-collapse: collapse; font-size: 13.5px; margin-top: 6px; }
+  table.ver th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 4px 6px; }
+  table.ver td { padding: 6px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .change { padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .change:last-child { border-bottom: 0; }
+  .change .top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-weight: 600; }
+  .change .top .n { margin-left: auto; font-weight: 400; font-size: 13px; color: var(--muted); }
+  .change p { margin: 5px 0 0; font-size: 13.5px; color: var(--muted); line-height: 1.5; }
+  .ctype { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; border: 1px solid; }
+  .ctype.instruction { color: #b99cff; border-color: #5b4a99; } .ctype.flow { color: #6fb6ff; border-color: #2d5c8f; }
+  .ctype.technical { color: #f3b54a; border-color: #7a5a22; }
   .stage-note { padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
   .stage-note:last-child { border-bottom: 0; } .stage-note b { display: block; font-size: 13px; color: var(--muted); font-weight: 600; }
-  .drop { display: flex; align-items: center; gap: 14px; border: 1px dashed var(--line-2); border-radius: 14px; padding: 14px 18px; cursor: pointer; color: var(--muted); }
+  .drop { display: flex; align-items: center; gap: 14px; border: 1px dashed var(--line-2); border-radius: 14px; padding: 14px 18px; cursor: pointer; color: var(--muted); margin-top: 18px; }
   .drop:hover, .drop.over { border-color: var(--accent); color: var(--ink); }
   .drop input { display: none; }
-  @media (max-width: 1200px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .grid2 { grid-template-columns: 1fr; } }
+  @media (max-width: 1250px) { .t5, .t6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } .grid2 { grid-template-columns: 1fr; } }
 </style>
 {% endblock %}
 {% block body %}
@@ -57,48 +72,51 @@
 {% if not k.calls %}
 <div class="panel empty">No calls in this campaign yet. <a href="/upload">Upload a recording or transcript</a> to see its KPIs.</div>
 {% else %}
-<div class="tiles">
-  <div class="tile"><div class="lab">Calls analysed</div><div class="val">{{ k.calls }}</div><div class="sub"><a href="/calls">See all</a></div></div>
-  <div class="tile"><div class="lab">Average score</div><div class="val {{ 's-good' if k.avg_score >= 75 else ('s-mid' if k.avg_score >= 50 else 's-bad') }}">{{ k.avg_score|round|int }}</div><div class="sub">out of 100</div></div>
-  <div class="tile"><div class="lab">Reached the goal</div><div class="val">{{ (k.yes_rate * 100)|round|int }}%</div><div class="sub">{{ k.outcomes.get('positive', 0) }} of {{ k.calls }} calls</div></div>
-  <div class="tile"><div class="lab">Talked over customer</div><div class="val">{{ (k.interrupted_share * 100)|round|int }}%</div><div class="sub">of calls, at least once</div></div>
-  <div class="tile"><div class="lab">Reply speed (p90)</div><div class="val">{{ '%.1f'|format(k.median_p90_reply) if k.median_p90_reply is not none else '–' }}<span style="font-size:16px">s</span></div><div class="sub">median across calls · target 1.5s</div></div>
-  <div class="tile"><div class="lab">Open issues</div><div class="val">{{ open_issues|length }}</div><div class="sub"><a href="/issues">Issues board</a></div></div>
+{% macro pct(x) %}{{ (x * 100)|round|int if x is not none else '–' }}{% if x is not none %}<small>%</small>{% endif %}{% endmacro %}
+
+{# ------------------------------------------------ 1. outcomes: the headline #}
+<div class="sec" style="margin-top:4px"><h2>How calls ended</h2><span class="muted">{{ k.calls }} call{{ 's' if k.calls != 1 }} analysed · <a href="/calls">see all</a></span></div>
+<div class="tiles t5">
+  {% set und = k.outcomes.get('neutral', 0) + k.outcomes.get('none', 0) %}
+  <div class="tile big"><div class="lab"><i class="key c-good"></i>Accepted {{ mx.info('accepted') }}</div><div class="val">{{ pct(k.accept_rate) }}</div><div class="sub">{{ k.outcomes.get('positive', 0) }} of {{ k.calls }} calls</div></div>
+  <div class="tile big"><div class="lab"><i class="key c-cb"></i>Call later {{ mx.info('call_later') }}</div><div class="val">{{ pct(k.callback_rate) }}</div><div class="sub">{{ k.outcomes.get('callback', 0) }} of {{ k.calls }} calls</div></div>
+  <div class="tile big"><div class="lab"><i class="key c-miss"></i>Declined {{ mx.info('declined') }}</div><div class="val">{{ pct(k.decline_rate) }}</div><div class="sub">{{ k.outcomes.get('negative', 0) }} of {{ k.calls }} calls</div></div>
+  <div class="tile big"><div class="lab"><i class="key c-prob"></i>Undecided {{ mx.info('undecided') }}</div><div class="val">{{ pct(und / k.calls) }}</div><div class="sub">{{ und }} of {{ k.calls }} calls</div></div>
+  <div class="tile big"><div class="lab">Next step secured {{ mx.info('next_step', right=true) }}</div><div class="val">{{ pct(k.next_step_rate) }}</div><div class="sub">accepted or call later</div></div>
 </div>
+<div class="outbar">
+  {% for key, lab, cls in OUTCOMES if k.outcomes.get(key) %}
+  <div class="seg {{ cls }}" style="width:{{ 100 * k.outcomes[key] / k.calls }}%" title="{{ lab }}: {{ k.outcomes[key] }} of {{ k.calls }} calls">{{ k.outcomes[key] }}</div>
+  {% endfor %}
+</div>
+<div class="legend">{% for key, lab, cls in OUTCOMES %}<span><i class="{{ cls }}"></i>{{ lab }} · {{ k.outcomes.get(key, 0) }}</span>{% endfor %}</div>
 
+{# ------------------------------------------------ 2. did the agent follow the plan #}
+<div class="sec"><h2>Did the agent follow the plan?</h2><span class="muted">measured against <a href="/plan">instruction.md</a>, whatever the customer decided</span></div>
 <div class="grid2">
-  <div class="panel">
-    <div class="ch-head"><h2>Where calls go wrong, by stage</h2><span class="muted">calls per stage</span></div>
-    <div class="legend"><span><i class="c-good"></i>Done well</span><span><i class="c-prob"></i>Had problems</span><span><i class="c-miss"></i>Skipped</span></div>
-    {% for s in k.funnel %}
-    <div class="hrow">
-      <div class="name" title="{{ s.name }}">{{ s.name }}</div>
-      <div class="track">
-        {% if s.good %}<div class="seg c-good" style="width:{{ 100 * s.good / k.calls }}%" title="{{ s.name }}: done well in {{ s.good }} of {{ k.calls }} calls"></div>{% endif %}
-        {% if s.problems %}<div class="seg c-prob" style="width:{{ 100 * s.problems / k.calls }}%" title="{{ s.name }}: had problems in {{ s.problems }} of {{ k.calls }} calls"></div>{% endif %}
-        {% if s.missed %}<div class="seg c-miss" style="width:{{ 100 * s.missed / k.calls }}%" title="{{ s.name }}: skipped in {{ s.missed }} of {{ k.calls }} calls"></div>{% endif %}
-      </div>
-      <div class="num">{{ s.reached }}/{{ k.calls }} reached</div>
+  <div>
+    <div class="tiles t3">
+      <div class="tile"><div class="lab">Delivered as planned {{ mx.info('delivered') }}</div><div class="val">{{ pct(k.delivered_rate) }}</div><div class="sub">{{ k.delivered }} of {{ k.assessed }} calls with a transcript</div></div>
+      <div class="tile"><div class="lab">Plan delivery score {{ mx.info('score') }}</div><div class="val {{ 's-good' if k.avg_score >= 75 else ('s-mid' if k.avg_score >= 50 else 's-bad') }}">{{ k.avg_score|round|int }}<small>/100</small></div><div class="sub">average over calls</div></div>
+      <div class="tile"><div class="lab">Plan version</div><div class="val">v{{ plan.version }}</div><div class="sub">{{ 'written by hand' if plan.source == 'manual' else ('by Claude' if plan.source == 'ai' else 'from the outline') }}</div></div>
     </div>
-    {% endfor %}
-  </div>
-
-  <div class="panel">
-    <div class="ch-head"><h2>How calls ended</h2><span class="muted">from the customer's closing reaction</span></div>
-    {% set order = [('positive', 'c-good'), ('neutral', 'c-prob'), ('negative', 'c-miss'), ('none', 'c-none')] %}
-    <div class="outbar">
-      {% for key, cls in order if k.outcomes.get(key) %}
-      <div class="seg {{ cls }}" style="width:{{ 100 * k.outcomes[key] / k.calls }}%" title="{{ k.outcome_labels[key] }}: {{ k.outcomes[key] }} of {{ k.calls }} calls">{{ k.outcomes[key] }}</div>
+    <div class="panel">
+      <div class="ch-head"><h2>Your plan, step by step</h2>{{ mx.info('step') }}<span class="muted" style="margin-left:auto">done right · most common mistake</span></div>
+      {% for s in k.funnel %}{% set r = s.delivered_rate %}
+      <div class="step">
+        <div class="name">{{ s.name }}{% if not s.required %}<small>only when it comes up · {{ s.reached }} call{{ 's' if s.reached != 1 }}</small>{% endif %}</div>
+        <div class="track" title="{{ s.name }}: done right in {{ s.good }} call(s)">{% if r %}<div class="fill {{ 'c-good' if r >= 0.75 else ('c-prob' if r >= 0.5 else 'c-miss') }}" style="width:{{ 100 * r }}%"></div>{% endif %}</div>
+        <div class="pct">{{ (r * 100)|round|int ~ '%' if r is not none else '–' }}</div>
+        <div class="why">{% if s.top_mistake %}<b>{{ s.top_mistake }}</b> · {{ s.mistake_calls }} call{{ 's' if s.mistake_calls != 1 }}{% elif r is not none %}No mistakes found{% else %}Didn't come up{% endif %}</div>
+      </div>
       {% endfor %}
     </div>
-    <div class="legend">
-      {% for key, cls in order %}<span><i class="{{ cls }}"></i>{{ k.outcome_labels[key] }} · {{ k.outcomes.get(key, 0) }}</span>{% endfor %}
-    </div>
-
-    <div class="ch-head" style="margin-top:18px"><h2>Score per call</h2><span class="muted">oldest → newest</span></div>
-    {% set n = k.scores|length %}{% set W, H, L, T, B = 560, 150, 30, 10, 12 %}
+  </div>
+  <div class="panel">
+    <div class="ch-head"><h2>Plan delivery score per call</h2><span class="muted">oldest → newest · click a dot</span></div>
+    {% set n = k.scores|length %}{% set W, H, L, T, B = 560, 160, 30, 10, 12 %}
     <div class="trend">
-      <svg viewBox="0 0 {{ W }} {{ H }}" role="img" aria-label="Score per call, oldest to newest">
+      <svg viewBox="0 0 {{ W }} {{ H }}" role="img" aria-label="Plan delivery score per call, oldest to newest">
         {% for g in [0, 50, 100] %}{% set y = T + (H - T - B) * (1 - g / 100) %}
         <line x1="{{ L }}" x2="{{ W - 8 }}" y1="{{ y }}" y2="{{ y }}" stroke="#262a48" stroke-width="1"/>
         <text x="{{ L - 8 }}" y="{{ y + 4 }}" text-anchor="end" fill="#8d92b3" font-size="11">{{ g }}</text>{% endfor %}
@@ -110,21 +128,42 @@
         {% endfor %}
       </svg>
     </div>
+    <div class="ch-head" style="margin-top:16px"><h2>By plan version</h2><span class="muted">did a change to instruction.md help?</span></div>
+    <table class="ver">
+      <tr><th>Version</th><th>Calls</th><th>Delivered as planned</th><th>Score</th><th>Accepted</th></tr>
+      {% for v in k.versions %}
+      <tr><td>{{ v.version }}{% if v.version == 'v' ~ plan.version %} <span class="muted">(current)</span>{% endif %}</td><td>{{ v.calls }}</td>
+        <td>{{ (v.delivered_rate * 100)|round|int ~ '%' if v.delivered_rate is not none else '–' }}</td>
+        <td>{{ v.avg_score|round|int }}</td><td>{{ (v.accept_rate * 100)|round|int }}%</td></tr>
+      {% endfor %}
+    </table>
+    {% if k.versions|length == 1 %}<div class="muted" style="font-size:12.5px;margin-top:8px">After you change instruction.md and regenerate the plan, new calls show up as a new row here.</div>{% endif %}
   </div>
 </div>
 
+{# ------------------------------------------------ 3. how the agent talks #}
+<div class="sec"><h2>How the agent talks</h2><span class="muted">conversation quality, from the audio and transcript</span></div>
+<div class="tiles t6">
+  <div class="tile"><div class="lab">Talked over customer {{ mx.info('talked_over') }}</div><div class="val">{{ pct(k.interrupted_share) }}</div><div class="sub">of calls, at least once · target 0%</div></div>
+  <div class="tile"><div class="lab">Agent talk share {{ mx.info('talk_share') }}</div><div class="val">{{ pct(k.avg_agent_talk) }}</div><div class="sub">good calls: about 45–55%</div></div>
+  <div class="tile"><div class="lab">Longest monologue {{ mx.info('monologue') }}</div><div class="val">{{ k.median_monologue|round|int if k.median_monologue is not none else '–' }}<small>s</small></div><div class="sub">median across calls</div></div>
+  <div class="tile"><div class="lab">Questions asked {{ mx.info('questions') }}</div><div class="val">{{ k.questions_per_call if k.questions_per_call is not none else '–' }}</div><div class="sub">per call, by the agent</div></div>
+  <div class="tile"><div class="lab">Objections handled {{ mx.info('objections') }}</div><div class="val">{{ pct(k.objections_well / k.objections_seen) if k.objections_seen else '–' }}</div><div class="sub">{{ k.objections_well }} of {{ k.objections_seen }} handled well</div></div>
+  <div class="tile"><div class="lab">Reply speed (p90) {{ mx.info('reply_speed', right=true) }}</div><div class="val">{{ '%.1f'|format(k.median_p90_reply) if k.median_p90_reply is not none else '–' }}<small>s</small></div><div class="sub">target 1.5 s or less</div></div>
+</div>
+
+{# ------------------------------------------------ 4. what to change #}
+<div class="sec"><h2>What to change next</h2><span class="muted">the most common problems, and what kind of change fixes each</span></div>
 <div class="grid2">
   <div class="panel">
-    <div class="ch-head"><h2>Biggest problems</h2><span class="muted">share of calls where it happens</span><a href="/issues" style="margin-left:auto;font-size:14px">Issues →</a></div>
-    {% for c in top_problems %}
-    <div class="prob">
-      <div class="t" title="{{ c.title }}"><span class="pill sev-{{ c.severity }}">{{ c.severity }}</span> {{ c.title }}</div>
-      <div class="track"><div class="seg c-bar" style="width:{{ 100 * c.calls / c.total }}%" title="{{ c.calls }} of {{ c.total }} calls"></div></div>
-      <div class="muted" style="text-align:right;font-size:13px">{{ c.calls }}/{{ c.total }}</div>
+    {% for c in changes %}
+    <div class="change">
+      <div class="top"><span class="ctype {{ c.change }}" title="Change {{ CHANGE_TYPES[c.change][1] }}">{{ CHANGE_TYPES[c.change][0] }}</span>{{ c.title }}<span class="n">{{ c.calls }} of {{ c.total }} calls</span></div>
+      <p>{{ c.fix or c.suggestion }}</p>
     </div>
     {% else %}<div class="muted">No problems found in these calls.</div>{% endfor %}
+    <div style="margin-top:10px;font-size:13.5px"><a href="/issues">Track fixes on the Issues board →</a></div>
   </div>
-
   <div class="panel">
     <div class="ch-head"><h2>What customers do</h2><span class="muted">{{ 'summary by Claude' if tree.source == 'llm' else 'counted from keywords' }}</span><a href="/insights" style="margin-left:auto;font-size:14px">Insights →</a></div>
     {% for st in (tree.stages|selectattr('reactions')|list)[:4] %}
@@ -133,22 +172,6 @@
     {% if not fresh %}<div class="muted" style="font-size:13px;margin-top:8px">Updating in the background…</div>{% endif %}
   </div>
 </div>
-
-{% if open_issues %}
-<div class="panel">
-  <div class="ch-head"><h2>Fix next</h2><span class="muted">open issues, worst first</span><a href="/issues" style="margin-left:auto;font-size:14px">All issues →</a></div>
-  {% for i in open_issues[:4] %}
-  <a class="iss" href="/issues/{{ i.id }}">
-    <div style="min-width:0"><div class="t">{{ i.title }}</div>
-      <div class="m"><span class="pill sev-{{ i.severity }}">{{ i.severity }}</span>
-        {% if i.signatures %}in {{ i.calls_affected }}/{{ i.calls_total }} calls{% endif %}
-        {% if i.tasks %}· {{ i.tasks|selectattr('done')|list|length }}/{{ i.tasks|length }} steps{% endif %}
-        {{ im.verify_badge(i) }}</div></div>
-    {{ im.steps(i) }}
-  </a>
-  {% endfor %}
-</div>
-{% endif %}
 {% endif %}
 
 <form class="drop" id="drop" action="/upload" method="post" enctype="multipart/form-data">

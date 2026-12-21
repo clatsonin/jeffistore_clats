@@ -1,0 +1,19 @@
+{# The ⓘ button: how a metric is measured and how to improve it. Click (or hover) to open. #}
+{% macro styles() %}
+<style>
+  .info { position: relative; display: inline-grid; place-items: center; width: 17px; height: 17px; margin-left: 6px;
+          border: 1px solid var(--line-2); border-radius: 50%; color: var(--muted);
+          cursor: pointer; vertical-align: 1px; }
+  .info > i { font: italic 600 11px/1 Georgia, serif; }
+  .info:hover, .info:focus { color: var(--ink); border-color: var(--accent); outline: none; }
+  .info .tip { display: none; position: absolute; z-index: 30; top: 22px; left: -10px; width: 300px; padding: 11px 13px;
+               background: #1b1e38; border: 1px solid var(--line-2); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.45);
+               font-size: 12.5px; line-height: 1.5; font-weight: 400; font-style: normal; color: var(--ink); text-align: left; cursor: auto; }
+  .info .tip b { display: block; font-size: 11.5px; color: var(--muted); font-weight: 600; margin-top: 6px; }
+  .info .tip b:first-child { margin-top: 0; }
+  .info:hover .tip, .info:focus .tip, .info:focus-within .tip { display: block; }
+  .info.right .tip { left: auto; right: -10px; }
+</style>
+{% endmacro %}
+
+{% macro info(key, right=false) %}{% set m = METRICS[key] %}<span class="info{{ ' right' if right }}" tabindex="0" role="button" aria-label="How this is measured"><i>i</i><span class="tip"><b>How it's measured</b>{{ m[0] }}<b>How to improve</b>{{ m[1] }}</span></span>{% endmacro %}

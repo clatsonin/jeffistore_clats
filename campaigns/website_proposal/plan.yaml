@@ -69,10 +69,10 @@ stages:
     ordered: false
     keywords: [busy, venaam, appuram koopd, edhukku, scam, illa illa, kettutu, avasiyam, sonnen]
     reactions:
-      - {id: busy, label: Busy right now, keywords: [busy, customer nikk]}
-      - {id: ask_family, label: Wants to ask family first, keywords: [paiyan, ponnu, husband, wife, kitta kettu, kettutu, kekkanum]}
-      - {id: not_interested, label: Not interested, keywords: [venaam, vendaam, theva illa]}
-      - {id: call_later, label: Asks to be called later, keywords: [appuram koopd, naalaikku, later]}
+      - {id: busy, label: Busy right now, keywords: [busy, customer nikk], outcome: callback}
+      - {id: ask_family, label: Wants to ask family first, keywords: [paiyan, ponnu, husband, wife, kitta kettu, kettutu, kekkanum], outcome: callback}
+      - {id: not_interested, label: Not interested, keywords: [venaam, vendaam, theva illa], outcome: negative}
+      - {id: call_later, label: Asks to be called later, keywords: [appuram koopd, naalaikku, later], outcome: callback}
       - {id: suspicious, label: Suspects a scam, keywords: [scam, fraud, nambikkai, otp]}
       - {id: why_need, label: Questions the need, keywords: [edhukku]}
 
@@ -84,7 +84,7 @@ stages:
     reactions:
       - {id: agrees, label: Agrees, keywords: [pannunga, ok pannunga], outcome: positive}
       - {id: declines, label: Declines, keywords: [venaam, vendaam], outcome: negative}
-      - {id: callback, label: Asks for a callback, keywords: [naalaikku, koopdunga], outcome: neutral}
+      - {id: callback, label: Asks for a callback, keywords: [naalaikku, koopdunga], outcome: callback}
       - {id: non_committal, label: Non-committal, keywords: [paakalaam, yosichu, solren], outcome: neutral}
 
 checks:

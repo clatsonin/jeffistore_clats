@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from . import campaigns, insights, issues, jobs, store
@@ -37,6 +37,8 @@ COOKIE = "campaign"
 CATEGORY_LABELS = issues.CATEGORY_LABELS
 OPEN = insights.OPEN
 templates.env.globals["campaign_list"] = campaigns.list_campaigns
+templates.env.globals.update(METRICS=insights.METRICS, OUTCOMES=insights.OUTCOMES,
+                             OUTCOME_LABELS=insights.OUTCOME_LABELS, CHANGE_TYPES=issues.CHANGE_TYPES)
 templates.env.globals["open_issue_count"] = lambda c=None: sum(r["status"] in OPEN for r in store.list_issues(c))
 
 
@@ -96,13 +98,12 @@ def home(request: Request):
     reps = all_reports(cid)
     insights.ensure(cid, reps, plan)
     k = insights.kpis(reps, plan)
-    views = _issue_views(reps, cid)
-    open_issues = sorted((v for v in views if v.status in OPEN),
-                         key=lambda v: (v.verification != "back", issues.SEV_RANK[v.severity], -v.calls_affected))
     stored, fresh = insights.load(cid, reps, plan)
-    top_problems = issues.find_candidates(reps, issues.names_for([plan]), set())[:6]
+    # most widespread first, so the change that helps the most calls is on top
+    cands = issues.find_candidates(reps, issues.names_for([plan]), set())
+    changes = sorted(cands, key=lambda c: (-c.calls, issues.SEV_RANK[c.severity]))[:4]
     return _page(request, "home.html", "home", k=k, plan=plan, campaign=campaigns.get(cid),
-                 open_issues=open_issues, top_problems=top_problems, tree=stored.tree, fresh=fresh,
+                 changes=changes, tree=stored.tree, fresh=fresh,
                  note=stored.note, recent=reps[:5], jobs=jobs.active())
 
 
@@ -394,9 +395,15 @@ def old_checklists():
     return RedirectResponse("/plan", status_code=301)
 
 
+@app.get("/campaigns/format.md")
+def campaign_format():
+    return Response(campaigns.instruction_format(), media_type="text/markdown; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="instruction.md"'})
+
+
 @app.get("/campaigns/new", response_class=HTMLResponse)
 def campaign_form(request: Request):
-    return _page(request, "campaign_new.html", "plan", error=None, form={})
+    return _page(request, "campaign_new.html", "plan", error=None, form={}, template=campaigns.instruction_format())
 
 
 @app.post("/campaigns", response_class=HTMLResponse)
@@ -406,12 +413,12 @@ async def campaign_create(request: Request, name: str = Form(""), text: str = Fo
         text = (await file.read()).decode("utf-8-sig")
         name = name or Path(file.filename).stem.replace("_", " ")
     if not name.strip() or not text.strip():
-        return _page(request, "campaign_new.html", "plan", status_code=400, form={"name": name, "text": text},
+        return _page(request, "campaign_new.html", "plan", template=campaigns.instruction_format(), status_code=400, form={"name": name, "text": text},
                      error="Give the campaign a name and its instruction.md (paste it or choose the file).")
     try:
         cid, warning = campaigns.create(name.strip(), text)
     except ValueError as e:
-        return _page(request, "campaign_new.html", "plan", status_code=400, form={"name": name, "text": text},
+        return _page(request, "campaign_new.html", "plan", template=campaigns.instruction_format(), status_code=400, form={"name": name, "text": text},
                      error=str(e))
     resp = RedirectResponse(f"/plan?msg={'outline' if warning else 'ai'}", status_code=303)
     resp.set_cookie(COOKIE, cid, max_age=60 * 60 * 24 * 365, samesite="lax")

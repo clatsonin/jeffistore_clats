@@ -147,7 +147,7 @@
       </div>
       <div style="margin-top:4px">{{ r.summary }}</div>
       <div class="chips">
-        {% set oc = {'positive': ('Goal reached', 'var(--pass)'), 'neutral': ('Undecided / callback', 'var(--medium)'), 'negative': ('Said no', 'var(--high)'), 'none': ('No clear outcome', 'var(--muted)')}[outcome] %}
+        {% set oc = (OUTCOME_LABELS[outcome], {'positive': 'var(--pass)', 'callback': '#338ced', 'neutral': 'var(--medium)', 'negative': 'var(--high)', 'none': 'var(--faint)'}[outcome]) %}
         <span class="chip">Outcome <b style="color:{{ oc[1] }}">{{ oc[0] }}</b></span>
         <span class="chip">Length <b>{{ mmss(r.audio.duration) }}</b></span>
         <span class="chip">Agent talk <b>{{ (r.audio.talk_ratio_agent * 100)|round|int }}%</b></span>

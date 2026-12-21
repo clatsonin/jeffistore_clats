@@ -15,6 +15,7 @@ Design notes
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,59 +35,200 @@ OPEN = ("open", "in_progress", "fix_shipped")
 
 # ---------------------------------------------------------------- KPIs
 
+# How a call ended, in display order: (key, label, css class)
+OUTCOMES = [("positive", "Accepted", "c-good"), ("callback", "Call later", "c-cb"),
+            ("neutral", "Undecided", "c-prob"), ("negative", "Declined", "c-miss"),
+            ("none", "No clear outcome", "c-none")]
+OUTCOME_LABELS = {k: lab for k, lab, _ in OUTCOMES}
+
+
 class StageKPI(BaseModel):
     stage_id: str
     name: str
+    required: bool
     reached: int
     good: int
     problems: int
     missed: int
+    delivered_rate: Optional[float] = None   # done well / calls it applies to
+    top_mistake: Optional[str] = None        # most common reason it wasn't done well
+    mistake_calls: int = 0
+
+
+class VersionKPI(BaseModel):
+    version: str
+    calls: int
+    delivered_rate: Optional[float]
+    avg_score: float
+    accept_rate: float
 
 
 class KPIs(BaseModel):
     calls: int
-    avg_score: Optional[float] = None
-    outcomes: dict[str, int] = {}          # positive / neutral / negative / none -> calls
-    yes_rate: Optional[float] = None       # positive outcomes / calls
+    outcomes: dict[str, int] = {}             # OUTCOMES key -> calls
+    accept_rate: float = 0
+    callback_rate: float = 0
+    decline_rate: float = 0
+    next_step_rate: float = 0                 # accepted or call later: something to do next
+    assessed: int = 0                         # calls with a transcript, so the plan could be checked
+    delivered: int = 0                        # ... of which delivered as planned
+    delivered_rate: Optional[float] = None
+    avg_score: Optional[float] = None         # plan delivery score, 0-100
     interrupted_share: Optional[float] = None
-    median_p90_reply: Optional[float] = None
     avg_agent_talk: Optional[float] = None
+    median_monologue: Optional[float] = None  # seconds
+    questions_per_call: Optional[float] = None
+    objections_seen: int = 0
+    objections_well: int = 0
+    median_p90_reply: Optional[float] = None
     funnel: list[StageKPI] = []
     scores: list[tuple[str, str, float]] = []   # (call_id, created_at, score), oldest first
-    outcome_labels: dict[str, str] = {}
+    versions: list[VersionKPI] = []
 
 
 def outcome_of(r: Report, plan: Checklist) -> str:
-    """The call's result from its closing reactions: positive / neutral / negative / none."""
+    """How the call ended: the outcome of the customer's last reaction that has one (see OUTCOMES)."""
     kinds = {x.id: x.outcome for s in plan.stages for x in s.reactions if x.outcome}
     order = {t.id: i for i, t in enumerate(r.turns)}
     found = sorted((order.get(x.turn_id, 0), kinds[x.reaction_id]) for x in r.reactions if x.reaction_id in kinds)
     return found[-1][1] if found else "none"
 
 
+def delivered(r: Report) -> Optional[bool]:
+    """Did the agent run the call as the plan says? Every required step done, none with problems.
+    None when there's no transcript to check (audio-only uploads)."""
+    if not r.plan:
+        return None
+    return all(s.status == "good" for s in r.plan.stages if s.required)
+
+
+def longest_monologue(r: Report) -> float:
+    """Longest stretch of agent talk with no customer turn in between, in seconds."""
+    best, run_start, last_end = 0.0, None, None
+    for t in r.turns:
+        if t.speaker == "agent":
+            run_start = t.start if run_start is None else run_start
+            last_end = t.end
+            best = max(best, last_end - run_start)
+        else:
+            run_start = None
+    return round(best, 1)
+
+
+_NOISE = ("not run yet",)
+
+
+def _reason(text: str) -> Optional[str]:
+    if any(n in text for n in _NOISE):
+        return None
+    if text.lower().startswith("never happened"):
+        return "Skipped"
+    return re.sub(r"\s+at t\d+", "", text).strip().capitalize() or None
+
+
+def _rate(a: int, b: int) -> Optional[float]:
+    return a / b if b else None
+
+
 def kpis(reps: list[Report], plan: Checklist) -> KPIs:
     k = KPIs(calls=len(reps))
     if not reps:
         return k
-    k.avg_score = round(sum(r.score for r in reps) / len(reps), 1)
+    n = len(reps)
     k.outcomes = dict(Counter(outcome_of(r, plan) for r in reps))
-    k.yes_rate = k.outcomes.get("positive", 0) / len(reps)
-    k.outcome_labels = {"positive": "Reached the goal", "neutral": "Callback / undecided",
-                        "negative": "Said no", "none": "No clear outcome"}
-    k.interrupted_share = sum(any(e.kind == "interruption" for e in r.audio.events) for r in reps) / len(reps)
+    k.accept_rate = k.outcomes.get("positive", 0) / n
+    k.callback_rate = k.outcomes.get("callback", 0) / n
+    k.decline_rate = k.outcomes.get("negative", 0) / n
+    k.next_step_rate = k.accept_rate + k.callback_rate
+
+    d = [delivered(r) for r in reps]
+    k.assessed, k.delivered = sum(x is not None for x in d), sum(x is True for x in d)
+    k.delivered_rate = _rate(k.delivered, k.assessed)
+    k.avg_score = round(sum(r.score for r in reps) / n, 1)
+
+    k.interrupted_share = sum(any(e.kind == "interruption" for e in r.audio.events) for r in reps) / n
+    k.avg_agent_talk = sum(r.audio.talk_ratio_agent for r in reps) / n
+    with_text = [r for r in reps if r.turns]
+    if with_text:
+        k.median_monologue = median(longest_monologue(r) for r in with_text)
+        k.questions_per_call = round(sum(sum("?" in t.text for t in r.turns if t.speaker == "agent")
+                                         for r in with_text) / len(with_text), 1)
+    obj = {x.id for s in plan.stages if not s.ordered for x in s.reactions}
+    judged = [x for r in reps for x in r.reactions if x.reaction_id in obj and x.agent_handled != "unknown"]
+    k.objections_seen, k.objections_well = len(judged), sum(x.agent_handled == "well" for x in judged)
     p90s = [r.audio.p90_agent_delay for r in reps if r.audio.p90_agent_delay is not None]
     k.median_p90_reply = round(median(p90s), 2) if p90s else None
-    k.avg_agent_talk = sum(r.audio.talk_ratio_agent for r in reps) / len(reps)
+
     for s in plan.stages:
         got = [st for r in reps if r.plan for st in r.plan.stages if st.stage_id == s.id]
+        reached = sum(bool(st.turn_ids) for st in got)
+        good = sum(st.status == "good" for st in got)
+        reasons = Counter(x for st in got if st.status in ("problems", "missed")
+                          for x in {_reason(t) for t in st.status_reasons} if x)
+        if not reasons:
+            reasons = Counter("Skipped" for st in got if st.status == "missed")
+        top = reasons.most_common(1)
         k.funnel.append(StageKPI(
-            stage_id=s.id, name=s.name,
-            reached=sum(bool(st.turn_ids) for st in got),
-            good=sum(st.status == "good" for st in got),
-            problems=sum(st.status == "problems" for st in got),
-            missed=sum(st.status == "missed" for st in got)))
+            stage_id=s.id, name=s.name, required=s.required, reached=reached, good=good,
+            problems=sum(st.status == "problems" for st in got), missed=sum(st.status == "missed" for st in got),
+            delivered_rate=_rate(good, len(got) if s.required else reached),
+            top_mistake=top[0][0] if top else None, mistake_calls=top[0][1] if top else 0))
     k.scores = sorted(((r.call_id, r.created_at, r.score) for r in reps), key=lambda x: x[1])
+
+    by_v: dict[str, list[Report]] = {}
+    for r in reps:
+        by_v.setdefault(r.versions.get("checklist", "?").split("-")[0], []).append(r)
+    for v, rs in sorted(by_v.items(), key=lambda x: int(x[0][1:]) if x[0][1:].isdigit() else 0):
+        dd = [delivered(r) for r in rs]
+        k.versions.append(VersionKPI(
+            version=v, calls=len(rs), delivered_rate=_rate(sum(x is True for x in dd), sum(x is not None for x in dd)),
+            avg_score=round(sum(r.score for r in rs) / len(rs), 1),
+            accept_rate=sum(outcome_of(r, plan) == "positive" for r in rs) / len(rs)))
     return k
+
+
+# ---------------------------------------------------------------- metric definitions (the ⓘ buttons)
+
+METRICS = {
+    "accepted": ("Calls where the customer's last word was a yes to the offer.",
+                 "Read the Declined and Undecided calls: the objection that comes just before a no is the one "
+                 "instruction.md needs a better answer for."),
+    "call_later": ("Calls that ended with the customer asking to be called another time (busy, asking family, later).",
+                   "Fine as long as a specific time was fixed. Make sure instruction.md says to ask for one."),
+    "declined": ("Calls that ended with a clear no.",
+                 "Compare with Accepted: which step went worse in the calls that ended in a no?"),
+    "undecided": ("The customer didn't say yes, no or call later: the call ended without a decision.",
+                  "Usually the close is weak. Make the last step in instruction.md end with one direct question."),
+    "next_step": ("Accepted + Call later: calls that ended with something to do next.",
+                  "The best single number for whether calls are going somewhere."),
+    "delivered": ("Calls where the agent did every required step of instruction.md, in order, with no problem "
+                  "found in any of them. It measures the agent, not whether the customer said yes.",
+                  "Look at the step with the lowest rate in 'Your plan, step by step' and its most common mistake."),
+    "score": ("Plan delivery score: the share of the call plan's checks a call passed, weighted by importance, "
+              "0 to 100. The checks come from instruction.md's steps and rules, plus timing checks. Checks that need "
+              "the AI judge aren't counted while it's unavailable.",
+              "Open the lowest-scoring calls on the Calls page; each shows which checks failed."),
+    "talked_over": ("Calls where the agent started talking before the customer had finished, at least once.",
+                    "Target 0%. This is technical: raise the end-of-speech wait in the voice settings."),
+    "talk_share": ("The agent's share of all talking time, averaged over calls.",
+                   "Sales-call research (Gong) puts good cold calls at roughly 45-55% rep talk, and discovery calls "
+                   "lower (about 43%). Well above 60% means the agent isn't letting the customer talk: shorter turns."),
+    "monologue": ("The longest stretch the agent talked without the customer saying anything, median over calls.",
+                  "Gong found the longest rep monologue was longer on successful cold calls (about 37 s vs 25 s): "
+                  "one clear pitch helps. Over a minute and people drift; split it with a question."),
+    "questions": ("Agent turns that ask something, averaged per call.",
+                  "Discovery needs questions about the shop before the pitch. If this is low, add the questions "
+                  "you want asked to that step in instruction.md."),
+    "objections": ("Of the customer's objections, the share the agent's next turn handled well. Judged by the AI, "
+                   "so it's empty while the AI judge is unavailable.",
+                   "Add an example answer for each objection in instruction.md's Objections list."),
+    "reply_speed": ("How long the customer waits for the agent to start replying: the 90th-percentile wait in each "
+                    "call, median across calls.",
+                    "Target 1.5 s or less. Technical: model speed, when text-to-speech starts, end-of-speech timeout."),
+    "step": ("For each step in instruction.md: the share of calls where the agent did it with no problem found. "
+             "Optional steps (like objections) count only calls where they came up.",
+             "Fix the step with the lowest rate first; its most common mistake is shown beside it."),
+}
 
 
 # ---------------------------------------------------------------- stored insights
@@ -191,6 +333,7 @@ def _group_by_stage(campaign: str, cands: list[issues.Candidate], rows, names: d
             store.create_issue(campaign=campaign, title=title, severity=min(
                 (c.severity for c in group), key=issues.SEV_RANK.get), stage=stage, signatures=json.dumps(sigs),
                 description=f"Found automatically in {where}:\n{lines}",
-                fix=next((c.fix for c in group if c.fix), ""), source="auto")
+                fix="\n".join(dict.fromkeys(f"[{issues.CHANGE_TYPES[c.change][0]}] {c.fix or c.suggestion}"
+                                             for c in group if c.fix or c.suggestion)), source="auto")
         touched += 1
     return touched

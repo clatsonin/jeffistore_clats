@@ -14,7 +14,7 @@
   .opt { font-size: 11px; font-weight: 600; padding: 0 7px; border-radius: 999px; background: var(--panel-3); color: var(--muted); }
   .oc { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 999px; }
   .oc.positive { background: var(--pass-bg); color: var(--pass); } .oc.negative { background: var(--high-bg); color: var(--high); }
-  .oc.neutral { background: var(--medium-bg); color: var(--medium); }
+  .oc.neutral { background: var(--medium-bg); color: var(--medium); } .oc.callback { background: rgba(51,140,237,.15); color: #6fb6ff; }
   textarea.md { width: 100%; min-height: 420px; background: var(--panel-2); color: var(--ink); border: 1px solid var(--line-2); border-radius: 12px; padding: 14px; font: 13.5px/1.55 ui-monospace, Consolas, monospace; resize: vertical; }
   textarea.md:focus { outline: none; border-color: var(--accent); }
   .qs li { margin-bottom: 6px; }
@@ -62,7 +62,7 @@
       <div class="goal">{{ s.goal }}</div>
       {% set checks = plan.checks|selectattr('stage', 'equalto', s.id)|list %}
       {% if checks %}<div class="sub">Checks</div><ul>{% for c in checks %}<li>{{ c.description }} <span class="muted">· {{ c.weight|int }} pts</span></li>{% endfor %}</ul>{% endif %}
-      {% if s.reactions %}<div class="sub">Customer reactions we track</div><ul>{% for r in s.reactions %}<li>{{ r.label }}{% if r.outcome %} <span class="oc {{ r.outcome }}">{{ {'positive': 'goal reached', 'negative': 'no', 'neutral': 'undecided'}[r.outcome] }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+      {% if s.reactions %}<div class="sub">Customer reactions we track</div><ul>{% for r in s.reactions %}<li>{{ r.label }}{% if r.outcome %} <span class="oc {{ r.outcome }}">{{ OUTCOME_LABELS[r.outcome]|lower }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
       {% if s.keywords %}<div class="sub">Fallback keywords</div><div class="kw">{% for k in s.keywords %}<span>{{ k }}</span>{% endfor %}</div>{% endif %}
     </div>
     {% endfor %}

@@ -115,12 +115,29 @@ def test_pages_follow_the_selected_campaign(client):
 def test_kpis(client):
     plan = checklist.load_plan("website_proposal")
     k = insights.kpis(web.all_reports("website_proposal"), plan)
-    assert k.calls == 3 and k.outcomes.get("positive") == 1                 # fc_good: "pannunga" -> agrees
+    assert k.calls == 3 and k.outcomes == {"positive": 1, "callback": 1, "negative": 1}
+    assert round(k.next_step_rate, 2) == 0.67                                # accepted + call later
     assert insights.outcome_of(next(r for r in web.all_reports() if r.call_id == "fc_good"), plan) == "positive"
     funnel = {s.stage_id: s for s in k.funnel}
     assert funnel["intro"].missed == 1 and funnel["pricing"].reached >= 2
+    assert funnel["intro"].top_mistake == "Skipped" and funnel["close"].delivered_rate == 1
+    assert k.assessed == 3 and k.delivered == 1                               # every required step done well
+    assert k.median_monologue > 0 and k.questions_per_call is not None
+    assert [v.version for v in k.versions] == ["v" + str(plan.version)]
     html = client.get("/").text
-    assert "Reached the goal" in html and "Where calls go wrong" in html and "Score per call" in html
+    for text in ["How calls ended", "Call later", "Delivered as planned", "Your plan, step by step",
+                 "How the agent talks", "What to change next", "How it's measured"]:
+        assert text in html, text
+
+
+def test_problems_say_what_kind_of_change_fixes_them():
+    from calldoctor import issues
+    names = issues.names_for([checklist.load_plan("website_proposal")])
+    assert issues.change_type("flag:interruption@pitch") == "technical"
+    assert issues.change_type("missed:discovery") == "flow"
+    assert issues.change_type("reaction:objections/busy") == "instruction"
+    assert "skips discovery" in issues.suggestion("missed:discovery", names).lower()
+    assert "end-of-speech" in issues.suggestion("flag:interruption@pitch", names)
 
 
 def test_new_calls_refresh_insights_in_the_background(client, monkeypatch):
@@ -134,3 +151,12 @@ def test_new_calls_refresh_insights_in_the_background(client, monkeypatch):
     stored, fresh = insights.load("website_proposal", web.all_reports("website_proposal"),
                                   checklist.load_plan("website_proposal"))
     assert fresh and store.list_issues("website_proposal")                 # problems became issues on their own
+
+
+def test_instruction_format(client):
+    text = campaigns.instruction_format()
+    o = campaigns.parse_outline(text)
+    assert len(o.stages) >= 3 and o.objections and o.rules and o.goal
+    assert "INSTRUCTION_FORMAT" not in {c.id for c in campaigns.list_campaigns()}
+    assert "Start from the format" in client.get("/campaigns/new").text
+    assert client.get("/campaigns/format.md").text == text

@@ -98,6 +98,7 @@
     <div style="min-width:0">
       <div><span class="pill sev-{{ c.severity }}">{{ c.severity }}</span> <span class="t">{{ c.title }}</span></div>
       {% if c.examples %}{% set e = c.examples[0] %}<div class="ex">{{ e.call_id }}{% if e.turn_id %} {{ e.turn_id }}{% endif %}: {{ e.note }}{% if e.text %} · “{{ e.text }}”{% endif %}</div>{% endif %}
+      {% if c.fix or c.suggestion %}<div class="ex" style="color:var(--ink)"><b>{{ CHANGE_TYPES[c.change][0] }} fix:</b> {{ c.fix or c.suggestion }}</div>{% endif %}
     </div>
     <div><div class="rbar"><i style="width:{{ 100 * c.calls / c.total }}%"></i></div><div class="muted" style="font-size:12px;margin-top:3px">{{ c.calls }} of {{ c.total }} calls</div></div>
     <form method="post" action="/issues/track" style="margin:0"><input type="hidden" name="signature" value="{{ c.signature }}"><button class="btn small">Track</button></form>

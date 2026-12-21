@@ -134,7 +134,82 @@ def describe(sig: str, names: dict) -> str:
 def names_for(checklists) -> dict:
     return {"stages": {s.id: s.name for cl in checklists for s in cl.stages},
             "checks": {c.id: c.description for cl in checklists for c in cl.checks},
-            "reactions": {r.id: r.label for cl in checklists for s in cl.stages for r in s.reactions}}
+            "reactions": {r.id: r.label for cl in checklists for s in cl.stages for r in s.reactions},
+            "goals": {s.id: s.goal for cl in checklists for s in cl.stages},
+            "order": [s.id for cl in checklists for s in cl.stages if s.ordered]}
+
+
+# ---------------------------------------------------------------- what kind of change fixes it
+
+CHANGE_TYPES = {
+    "technical": ("Technical", "the voice pipeline (speed, turn-taking), not the wording"),
+    "flow": ("Flow", "the order or steps of the call in instruction.md"),
+    "instruction": ("Instruction", "the wording of a step or rule in instruction.md"),
+}
+TECHNICAL = {"slow_reply", "interruption", "long_silence"}
+TECH_CHECKS = {"reply_latency", "no_interruptions"}
+CHECK_SUGGESTIONS = {
+    "talk_balance": "The agent does most of the talking. In instruction.md, ask for one idea per turn and end "
+                    "each turn with a question, so the customer gets to speak.",
+    "intro_10s": "Put the brand in the agent's very first line in instruction.md, e.g. "
+                 "“Vanakkam sir, naan Jeffi Stores-la irundhu pesuren.”",
+    "no_early_price": "Add to the Pricing step: talk about money only after the customer asks or says they're interested.",
+    "asks_about_shop": "Add the exact discovery questions to that step, e.g. “Unga kadai-la enna vikkureenga?”",
+    "reply_latency": "Replies are slow. Check the model's response time and when text-to-speech starts.",
+    "no_interruptions": "Raise the end-of-speech wait in the voice settings so the customer can finish.",
+}
+
+
+def change_type(sig: str) -> str:
+    kind, _, arg = sig.partition(":")
+    if (kind == "flag" and arg.partition("@")[0] in TECHNICAL) or (kind == "check" and arg in TECH_CHECKS):
+        return "technical"
+    if kind in ("missed", "order"):
+        return "flow"
+    return "instruction"
+
+
+def suggestion(sig: str, names: dict) -> str:
+    """A concrete next step for this problem, from the call plan. Claude's own fix is used instead when there is one."""
+    kind, _, arg = sig.partition(":")
+    st, goals = names.get("stages", {}), names.get("goals", {})
+    if kind == "flag":
+        cat, _, stage = arg.partition("@")
+        where = f" in {st.get(stage, stage)}" if stage else ""
+        return {
+            "slow_reply": f"Replies are slow{where}. Check the model's response time and when text-to-speech starts; "
+                          "if the agent says a lot here, shorten that step in instruction.md so it can answer faster.",
+            "interruption": f"The agent talks over the customer{where}. Raise the end-of-speech wait in the voice "
+                            "settings so the customer can finish (Tamil speakers pause mid-sentence).",
+            "long_silence": f"Long silences{where}: the agent may be waiting for an answer it never asked for. "
+                            "End each agent turn in this step with one clear question.",
+            "pitched_too_early": "Add to instruction.md: 'Do not pitch until you know what the shop sells.'",
+            "price_too_early": "Add to instruction.md: 'Don't mention any price until the customer asks or shows interest.'",
+            "too_long": f"Turns are too long{where}. Add to instruction.md: 'One idea per turn, at most two sentences.'",
+            "stiff_or_formal": "Add an example of the spoken Tanglish you want to instruction.md, and say 'never formal Tamil'.",
+            "ignored_customer": f"The agent ignored what the customer said{where}. Add to instruction.md: "
+                                "'Answer what the customer just said before moving on.'",
+        }.get(cat, f"Review the calls{where} and add a line to instruction.md for this case.")
+    if kind == "missed":
+        goal = goals.get(arg, "")
+        return (f"The agent skips {st.get(arg, arg)}. In the call flow, say the agent must not move on until this "
+                f"step is done" + (f" (“{goal.rstrip('.')}”)" if goal else "")
+                + ". Or drop the step if calls do fine without it.")
+    if kind == "order":
+        order = names.get("order", [])
+        before = order[order.index(arg) - 1] if arg in order and order.index(arg) > 0 else None
+        return (f"{st.get(arg, arg)} happens out of order"
+                + (f"; add 'only after {st.get(before, before)}' to that step" if before else "")
+                + ", or change the flow if customers naturally go this way.")
+    if kind == "reaction":
+        stage, _, rid = arg.partition("/")
+        label = names.get("reactions", {}).get(rid, rid)
+        return f"Add to instruction.md how to answer “{label}” in {st.get(stage, stage)}, with an example line."
+    if kind == "check" and arg in CHECK_SUGGESTIONS:
+        return CHECK_SUGGESTIONS[arg]
+    if kind == "check":
+        return f"Make this rule clearer in instruction.md: “{names.get('checks', {}).get(arg, arg)}”."
+    return ""
 
 
 # ---------------------------------------------------------------- candidates (auto-found)
@@ -148,6 +223,8 @@ class Candidate(BaseModel):
     total: int
     examples: list[Evidence]
     fix: str = ""
+    change: str = "instruction"          # technical / flow / instruction: what kind of change fixes it
+    suggestion: str = ""
 
 
 def _sig_severity(sig: str, reps: list[Report]) -> str:
@@ -201,7 +278,8 @@ def find_candidates(reports: list[Report], names: dict, tracked: set[str]) -> li
         examples = [e for r in reps for e in occurrences(r, sig)][:4]
         out.append(Candidate(signature=sig, title=describe(sig, names), severity=sev,
                              stage=_stage_of(sig), calls=len(reps), total=len(reports),
-                             examples=examples, fix=_fix_hint(sig, reps)))
+                             examples=examples, fix=_fix_hint(sig, reps), change=change_type(sig),
+                             suggestion=suggestion(sig, names)))
     out.sort(key=lambda c: (SEV_RANK[c.severity], -c.calls, c.title))
     return out
 

@@ -104,7 +104,7 @@ def test_manual_issue_and_home(client):
     client.post(f"/issues/{iid}/signatures", data={"action": "add", "signature": "flag:slow_reply"})
     assert json.loads(store.get_issue(iid)["signatures"]) == ["flag:slow_reply"]
     home = client.get("/").text
-    assert "Open issues" in home and "Agent sounds robotic on numbers" in home
+    assert "Agent sounds robotic on numbers" in client.get("/issues").text   # open issues: board + sidebar badge
     assert re.search(r'nav-badge">1<', home)
     client.post(f"/issues/{iid}/delete")
     assert store.get_issue(iid) is None

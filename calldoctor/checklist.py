@@ -22,7 +22,7 @@ class ReactionDef(BaseModel):
     id: str
     label: str
     keywords: list[str] = []
-    outcome: Optional[Literal["positive", "negative", "neutral"]] = None   # set on closing reactions: feeds the KPIs
+    outcome: Optional[Literal["positive", "callback", "negative", "neutral"]] = None   # how the call ended if this is the last word: feeds the KPIs
 
 
 class StageDef(BaseModel):

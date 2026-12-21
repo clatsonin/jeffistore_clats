@@ -1,14 +1,48 @@
 {% extends "base.html" %}
-{% block title %}New campaign · Call Doctor{% endblock %}
+{% block title %}New campaign · Call Doctor<style>
+  .fmt { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; padding:12px 14px; border:1px dashed var(--line-2); border-radius:12px; }
+  .fmt .muted { flex:1 1 420px; font-size:13px; line-height:1.55; }
+  .fmt code { font-size:12px; }
+</style>
+<script>
+  const FORMAT = {{ template|tojson }};
+  function useFormat() {
+    const t = document.querySelector("textarea[name=text]");
+    if (t.value.trim() && !confirm("Replace what you've pasted with the format?")) return;
+    t.value = FORMAT; t.focus(); t.setSelectionRange(2, 15);   // select "Campaign name"
+  }
+</script>
+{% endblock %}
 {% block body %}
 <div class="page-title"><div><h1>New campaign</h1>
   <p>A campaign is one kind of call (a website offer, a follow-up, a paid-plan upgrade). Give it the agent's instruction.md and Call Doctor makes the call plan to score its calls against.</p></div></div>
 {% if error %}<div class="warn" style="margin:0 0 14px">{{ error }}</div>{% endif %}
 <form class="panel" method="post" action="/campaigns" enctype="multipart/form-data" style="display:grid;gap:14px;max-width:900px">
   <label>Name<br><input name="name" value="{{ form.name|default('') }}" placeholder="e.g. Follow-up: website review" style="width:100%;margin-top:6px;background:var(--panel-2);color:var(--ink);border:1px solid var(--line-2);border-radius:10px;padding:9px 12px;font:inherit"></label>
+  <div class="fmt">
+    <b>instruction.md format</b>
+    <span class="muted">A title, then <code>Goal:</code> <code>Brand:</code> <code>Audience:</code> <code>Language:</code> lines, then three sections:
+      <b>## Call flow</b> (numbered stages: <code>1. **Name**: what to do. (keywords: ...)</code>),
+      <b>## Objections</b> (bullets) and <b>## Rules</b> (bullets).</span>
+    <span><button type="button" class="btn" onclick="useFormat()">Start from the format</button>
+      <a class="btn" href="/campaigns/format.md">Download</a></span>
+  </div>
   <label>instruction.md file<br><input type="file" name="file" accept=".md,.txt" style="margin-top:6px"></label>
   <label>…or paste it<br><textarea name="text" rows="16" placeholder="# Follow-up&#10;&#10;Goal: ...&#10;Brand: Jeffi Stores&#10;&#10;## Call flow&#10;1. **Intro**: ...&#10;2. **Review**: ...&#10;&#10;## Objections&#10;- Busy right now: ...&#10;&#10;## Rules&#10;- ..." style="width:100%;margin-top:6px;background:var(--panel-2);color:var(--ink);border:1px solid var(--line-2);border-radius:12px;padding:12px;font:13.5px/1.55 ui-monospace,Consolas,monospace">{{ form.text|default('') }}</textarea></label>
   <div><button class="btn primary">Create campaign</button>
     <span class="muted" style="font-size:13px;margin-left:10px">Claude writes the plan; if it's unavailable, the numbered call flow, objections and rules are read directly.</span></div>
 </form>
+<style>
+  .fmt { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; padding:12px 14px; border:1px dashed var(--line-2); border-radius:12px; }
+  .fmt .muted { flex:1 1 420px; font-size:13px; line-height:1.55; }
+  .fmt code { font-size:12px; }
+</style>
+<script>
+  const FORMAT = {{ template|tojson }};
+  function useFormat() {
+    const t = document.querySelector("textarea[name=text]");
+    if (t.value.trim() && !confirm("Replace what you've pasted with the format?")) return;
+    t.value = FORMAT; t.focus(); t.setSelectionRange(2, 15);   // select "Campaign name"
+  }
+</script>
 {% endblock %}
