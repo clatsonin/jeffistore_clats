@@ -50,6 +50,7 @@
   nav.side a.on { background: var(--panel-3); opacity: 1; font-weight: 600; }
   nav.side a svg { flex: none; color: var(--muted); } nav.side a.on svg { color: var(--ink); }
   nav.side .spacer { flex: 1; }
+  nav.side .nav-sec { margin: 14px 16px 2px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--faint); }
   nav.side .foot { border-top: 1px solid var(--line); padding-top: 10px; font-size: 12px; color: var(--faint); padding-left: 16px; }
   /* campaign switcher: everything below it is for this campaign */
   .camp { background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; padding: 10px 12px 12px; margin-bottom: 12px; }
@@ -101,7 +102,7 @@
     .shell { grid-template-rows: 64px auto 1fr; }
     .brand { display: none; } nav.side { grid-row: 2; flex-direction: row; overflow-x: auto; padding: 8px; border-right: 0; border-bottom: 1px solid var(--line); }
     nav.side a { font-size: 14px; padding: 8px 12px; white-space: nowrap; }
-    nav.side .spacer, nav.side .foot { display: none; } .camp { margin: 0 8px 0 0; padding: 4px 8px; min-width: 180px; } .camp label, .camp .goal, .camp .row { display: none; } main { grid-row: 3; padding: 20px 16px 60px; }
+    nav.side .spacer, nav.side .foot, nav.side .nav-sec { display: none; } .camp { margin: 0 8px 0 0; padding: 4px 8px; min-width: 180px; } .camp label, .camp .goal, .camp .row { display: none; } main { grid-row: 3; padding: 20px 16px 60px; }
     .who-am-i span:first-child { display: none; }
   }
 </style>
@@ -116,6 +117,7 @@
   'issues': '<circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/>',
   'kpi': '<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-6"/>',
   'bulb': '<path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V18h6v-1.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/>',
+  'pin': '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/>',
   'list': '<path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/>',
 } %}
 {% macro icon(name, size=20) %}<svg width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{{ icons[name]|safe }}</svg>{% endmacro %}
@@ -150,6 +152,8 @@
     <a href="/issues" class="{{ 'on' if active == 'issues' }}">{{ icon('issues') }} Issues{% set n_open = open_issue_count(cur) %}{% if n_open %}<span class="nav-badge">{{ n_open }}</span>{% endif %}</a>
     <a href="/upload" class="{{ 'on' if active == 'upload' }}">{{ icon('upload') }} Upload</a>
     <a href="/plan" class="{{ 'on' if active == 'plan' }}">{{ icon('list') }} Call plan</a>
+    <div class="nav-sec">Outreach</div>
+    <a href="/leads" class="{{ 'on' if active == 'leads' }}">{{ icon('pin') }} Leads</a>
     <div class="spacer"></div>
     <div class="foot">Reads calls only.<br>Never changes the agent.</div>
   </nav>

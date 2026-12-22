@@ -107,6 +107,50 @@ with the agent on the left channel and the customer on the right is best.
 Nothing waits for Claude while you browse: the analysis and the campaign refresh
 run in a background job, and pages read what's stored.
 
+## AI backend
+
+Claude's steps (judge, fixes, insights, plan, issue grouping, lead talking
+points) run through the **Claude Code plan** signed in on this computer
+(`claude -p`, with tools, plugins and connectors switched off) when Claude Code
+is installed. `CALLDOCTOR_AI=api` uses the Anthropic API instead; `off` turns AI
+off (the tests use this).
+
+## Leads (outreach)
+
+The **Leads** tab finds businesses to call.
+
+* **Google Maps search** (Places API, New): type what (*saree shops*) and where
+  (any town or area in India). *Quick* gets up to 60 businesses in at most 3
+  requests; *Whole area* cuts the area's map into squares and searches each one,
+  showing the request count before it runs. Each business is stored once (by
+  Google's place ID) with phone, website, address, rating, review count, the
+  latest reviews, hours and whether it's open. Re-running a search refreshes it.
+* **Import a list**: CSV files (Justdial exports, your own sheets). Columns are
+  recognised by their headers (Name, Phone/Mobile, Area/Locality, City, Pincode,
+  Category, Website, Rating, Reviews/Votes). A row whose phone number is already
+  a lead updates it instead of adding a copy, and when Google later finds the
+  same shop the two become one lead, keeping the team's status and notes. There
+  is no Justdial scraper: their terms forbid it.
+* **Ranking** for the website offer: phone (+30), no website (+35) or only a
+  social page (+25), reviews (+5/15/25), rating 4+ (+10); closed = 0. Each lead
+  page says why.
+* Filters, full-text search over names, areas and review text, CSV export, team
+  status / "Do Not Disturb checked" / notes per lead, and **Write talking points**
+  (Claude reads the reviews and writes an opening line for the call).
+* A call links to its lead when its `meta.json` has `"lead_id"` or the lead's
+  phone number as `"phone"` or `"to"`.
+
+Settings in `.env` (git ignores it):
+
+```
+GOOGLE_PLACES_API_KEY=...      # Google Cloud: enable "Places API (New)", key restricted to it
+PLACES_MONTHLY_LIMIT=1000      # searches stop at this many Google requests a month
+LEADS_KEEP_DAYS=30             # Google's details are cleared after this (Google's terms); 0 keeps them
+```
+
+Before calling, check India's telemarketing rules (TRAI, the Do Not Disturb
+register).
+
 ## Call page
 
 Opens on the **Overview**: outcome, the stages (done well / problems / skipped),

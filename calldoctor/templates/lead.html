@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}{{ lead.name }} · Leads · Call Doctor{% endblock %}
+{% block head %}
+<style>
+  .grid { display: grid; grid-template-columns: 1.5fr 1fr; gap: 16px; align-items: start; }
+  dl { display: grid; grid-template-columns: 130px 1fr; gap: 7px 12px; margin: 0; font-size: 14.5px; }
+  dt { color: var(--muted); } dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .sc { display: inline-grid; place-items: center; min-width: 48px; padding: 4px 10px; border-radius: 999px; font-weight: 700; font-size: 18px; }
+  .sc.hi { background: var(--pass-bg); color: var(--pass); } .sc.mid { background: var(--medium-bg); color: var(--medium); }
+  .sc.lo { background: var(--low-bg); color: #b4b8d4; }
+  .why { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 13.5px; }
+  .rev { border-bottom: 1px solid var(--line); padding: 10px 0; } .rev:last-child { border-bottom: 0; }
+  .rev .head { font-size: 13px; color: var(--muted); } .rev .stars { color: #fdb022; font-weight: 600; }
+  .rev p { margin: 4px 0 0; font-size: 14.5px; white-space: pre-line; }
+  .point { background: var(--accent-bg); border: 1px solid rgba(167,139,250,.3); border-radius: 12px; padding: 10px 14px; color: #e2d9ff; }
+  select, textarea { width: 100%; background: var(--panel-3); color: var(--ink); border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 10px; font: 15px "Outfit", system-ui; }
+  textarea { min-height: 90px; resize: vertical; }
+  label.f { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+  .hours { margin: 0; padding-left: 16px; font-size: 13.5px; color: var(--muted); }
+  .attrib { font-size: 12px; color: var(--faint); margin-top: 10px; }
+  @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
+{% block body %}
+<div class="page-title">
+  <div><a href="/leads" class="muted" style="font-size:13px">← Leads</a>
+    <h1>{{ lead.name }}</h1>
+    <p>{{ lead.category }}{% if lead.area or lead.city %} · {{ [lead.area, lead.city, lead.state]|select|join(', ') }}{% endif %}{% if lead.pincode %} {{ lead.pincode }}{% endif %}</p></div>
+  <span class="sc {{ 'hi' if lead.score >= 70 else ('mid' if lead.score >= 45 else 'lo') }}" style="margin-left:auto" title="Lead score for the website offer">{{ lead.score }}</span>
+</div>
+{% if lead.expired %}<div class="warn" style="margin:0 0 14px">Google's details for this business were cleared after the keep period. Re-run the search that found it to fill them in.</div>{% endif %}
+{% if saved %}<div class="note" style="margin-bottom:14px">Saved.</div>{% endif %}
+
+<div class="grid">
+  <div>
+    {% if lead.ai_point or lead.ai_summary %}
+    <div class="panel">
+      <h2>For the call</h2>
+      {% if lead.ai_point %}<div class="point">“{{ lead.ai_point }}”</div>{% endif %}
+      {% if lead.ai_summary %}<p class="muted" style="margin:10px 0 0">{{ lead.ai_summary }}</p>{% endif %}
+      <div class="attrib">Written by Claude from this business's Google reviews.</div>
+    </div>
+    {% endif %}
+
+    <div class="panel">
+      <h2>Details</h2>
+      <dl>
+        <dt>Phone</dt><dd>{% if lead.phone %}<a href="tel:{{ lead.phone_intl or lead.phone }}">{{ lead.phone_intl or lead.phone }}</a>{% else %}<span class="muted">Not on Google</span>{% endif %}</dd>
+        <dt>Website</dt><dd>{% if lead.website %}<a href="{{ lead.website }}" target="_blank" rel="noopener">{{ lead.website }}</a> <span class="muted">· {{ WEBSITE_LABELS[lead.website_kind] }}</span>{% else %}<b style="color:var(--pass)">No website</b>{% endif %}</dd>
+        <dt>Address</dt><dd>{{ lead.address or '–' }}</dd>
+        {% if lead.rating %}<dt>{{ 'Google rating' if lead.source == 'google' else 'Rating (from the list)' }}</dt><dd><b style="color:#fdb022">★ {{ lead.rating }}</b> from {{ lead.reviews_count }} reviews</dd>{% endif %}
+        {% if lead.price_level %}<dt>Price level</dt><dd>{{ lead.price_level|capitalize }}</dd>{% endif %}
+        {% if lead.business_status %}<dt>On Google</dt><dd>{{ {'OPERATIONAL': 'Open', 'CLOSED_TEMPORARILY': 'Closed for now', 'CLOSED_PERMANENTLY': 'Closed for good'}.get(lead.business_status, lead.business_status) }}</dd>{% endif %}
+        {% if hours %}<dt>Hours</dt><dd><ul class="hours">{% for h in hours %}<li>{{ h }}</li>{% endfor %}</ul></dd>{% endif %}
+        <dt>Found by</dt><dd>{% if lead.source == 'csv' %}Imported from {{ lead.searched_as }}{% else %}{% for s in found %}“{{ s.what }}” in {{ s.area_name or s.place }}{% if not loop.last %}; {% endif %}{% else %}{{ lead.searched_as }}{% endfor %}{% endif %}</dd>
+        <dt>First seen</dt><dd>{{ lead.first_seen[:10] }}{% if lead.source == 'google' %} · Google data from {{ lead.fetched_at[:10] }}{% endif %}</dd>
+      </dl>
+      {% if lead.maps_url %}<div style="margin-top:12px"><a class="btn small" href="{{ lead.maps_url }}" target="_blank" rel="noopener">Open in Google Maps</a></div>{% endif %}
+    </div>
+
+    <div class="panel">
+      <h2>Reviews {% if reviews %}<span class="muted" style="font-weight:400;font-size:14px">· latest {{ reviews|length }} Google shows</span>{% endif %}</h2>
+      {% for r in reviews %}
+      <div class="rev">
+        <div class="head"><span class="stars">{{ '★' * (r.rating or 0) }}</span> ·
+          {% if r.author_uri %}<a href="{{ r.author_uri }}" target="_blank" rel="noopener">{{ r.author }}</a>{% else %}{{ r.author }}{% endif %} · {{ r.when_text }}</div>
+        <p>{{ r.text or '(rating only)' }}</p>
+      </div>
+      {% else %}<div class="muted">No reviews stored.</div>{% endfor %}
+      {% if reviews %}<div class="attrib">Reviews from Google Maps.</div>{% endif %}
+    </div>
+  </div>
+
+  <div>
+    <div class="panel">
+      <h2>Why this score</h2>
+      <ul class="why">{% for w in why %}<li>{{ w }}</li>{% else %}<li>No details to score.</li>{% endfor %}</ul>
+    </div>
+
+    <div class="panel">
+      <h2>Team</h2>
+      <form method="post" action="/leads/{{ lead.id }}/update">
+        <label class="f" for="status">Status</label>
+        <select id="status" name="status">{% for k, v in STATUSES.items() %}<option value="{{ k }}" {{ 'selected' if lead.status == k }}>{{ v }}</option>{% endfor %}</select>
+        <label class="f" style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" name="dnd_checked" value="1" {{ 'checked' if lead.dnd_checked }}>
+          Checked against the Do Not Disturb register</label>
+        <label class="f" for="notes">Notes</label>
+        <textarea id="notes" name="notes" placeholder="Owner's name, best time to call…">{{ lead.notes }}</textarea>
+        <button class="btn primary" style="margin-top:10px">Save</button>
+      </form>
+    </div>
+
+    <div class="panel">
+      <h2>Calls</h2>
+      {% for c in calls %}
+        <div style="display:flex;justify-content:space-between;padding:5px 0"><a href="/calls/{{ c.call_id }}">{{ c.call_id }}</a><span class="muted">{{ c.created_at[:10] }} · score {{ c.score|round|int }}</span></div>
+      {% else %}
+        <div class="muted" style="font-size:13.5px">No analysed calls to this lead yet. A call links here when its <code>meta.json</code> has <code>"lead_id": "{{ lead.id }}"</code> or the same phone number (<code>"phone"</code> or <code>"to"</code>).</div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,190 @@
+{% extends "base.html" %}
+{% block title %}Leads · Call Doctor{% endblock %}
+{% block head %}
+<style>
+  .tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+  .tile .lab { font-size: 13px; color: var(--muted); }
+  .tile .val { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .tile .sub { font-size: 12.5px; color: var(--faint); }
+  .two { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; }
+  .field { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--muted); }
+  input[type=text], input[type=number], select, textarea { background: var(--panel-3); color: var(--ink); border: 1px solid var(--line-2);
+         border-radius: 10px; padding: 8px 10px; font: 15px "Outfit", system-ui; }
+  input[type=text]:focus, select:focus { outline: 0; border-color: var(--accent); }
+  .findrow { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .modes { display: flex; gap: 10px; margin: 12px 0; }
+  .mode { flex: 1; border: 1px solid var(--line-2); border-radius: 12px; padding: 9px 12px; cursor: pointer; font-size: 13.5px; }
+  .mode b { display: block; font-size: 14.5px; color: var(--ink); }
+  .mode:has(input:checked) { border-color: var(--accent); background: var(--accent-bg); }
+  .mode input { display: none; }
+  .meter { height: 7px; background: var(--panel-3); border-radius: 4px; overflow: hidden; margin: 6px 0 4px; }
+  .meter i { display: block; height: 100%; background: var(--accent); }
+  .meter i.full { background: var(--high); }
+  .est { border: 1px solid rgba(167,139,250,.4); background: var(--accent-bg); border-radius: 12px; padding: 12px 14px; margin-top: 12px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+  .filters .field { min-width: 120px; }
+  .filters .grow { flex: 1; min-width: 200px; }
+  .chk { display: flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--ink); padding: 8px 4px; }
+  .sc { display: inline-grid; place-items: center; min-width: 40px; padding: 2px 8px; border-radius: 999px; font-weight: 700; font-size: 13px; }
+  .sc.hi { background: var(--pass-bg); color: var(--pass); } .sc.mid { background: var(--medium-bg); color: var(--medium); }
+  .sc.lo { background: var(--low-bg); color: #b4b8d4; }
+  .lead-sub { font-size: 12.5px; color: var(--muted); }
+  .web-none { color: var(--pass); font-weight: 600; font-size: 13px; } .web-social { color: var(--medium); font-size: 13px; }
+  .web-own { color: var(--muted); font-size: 13px; }
+  .stars { color: #fdb022; font-weight: 600; }
+  .tools { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+  .pager { display: flex; gap: 6px; justify-content: center; margin-top: 12px; }
+  .attrib { font-size: 12px; color: var(--faint); margin-top: 10px; }
+  .srch td { font-size: 13.5px; padding: 8px 10px; }
+  .st-done { color: var(--pass); } .st-failed, .st-stopped { color: var(--high); } .st-running, .st-queued { color: var(--accent); }
+  @media (max-width: 1100px) { .two { grid-template-columns: 1fr; } .tiles { grid-template-columns: repeat(2, 1fr); } }
+</style>
+{% endblock %}
+{% block body %}
+{% set st = facets.stats %}
+<div class="page-title">
+  <div><h1>Leads</h1><p>Businesses found on Google Maps or imported from your lists, ranked for the free-website offer.</p></div>
+</div>
+
+{% if err %}<div class="warn" style="margin:0 0 14px">{{ err }}</div>{% endif %}
+{% if msg == 'searching' %}<div class="note" style="margin-bottom:14px">Searching Google now; new leads appear when it's done.</div>
+{% elif msg %}<div class="note" style="margin-bottom:14px">{{ msg }}</div>{% endif %}
+{% if expired_now or facets.expired %}<div class="note" style="margin-bottom:14px">{{ facets.expired }} lead{{ 's' if facets.expired != 1 }} older than the keep period had Google's details cleared (Google's terms). Re-run a search below to fill them in again · <a href="/leads?expired=1">show them</a></div>{% endif %}
+
+{% include "_jobs.html" %}
+
+<div class="tiles">
+  <div class="tile"><div class="lab">Leads</div><div class="val">{{ st.total or 0 }}</div><div class="sub">in the list now</div></div>
+  <div class="tile"><div class="lab">With a phone</div><div class="val">{{ st.phone or 0 }}</div><div class="sub">can be called</div></div>
+  <div class="tile"><div class="lab">No website</div><div class="val">{{ st.no_site or 0 }}</div><div class="sub">none, or only a social page</div></div>
+  <div class="tile"><div class="lab">Ready to call</div><div class="val">{{ st.ready or 0 }}</div><div class="sub">phone, no website, open, not called yet</div></div>
+  <div class="tile"><div class="lab">Contacted</div><div class="val">{{ st.contacted or 0 }}</div><div class="sub">status past "To call"</div></div>
+</div>
+
+<div class="two">
+  <div class="panel" id="find">
+    <h2>Find businesses on Google Maps</h2>
+    {% if not usage.key %}
+    <div class="warn" style="margin:0 0 12px">No Google key yet. Once: in Google Cloud, create a project with billing on, enable
+      <b>Places API (New)</b>, create an API key restricted to that API, then add a line
+      <code>GOOGLE_PLACES_API_KEY=your-key</code> to the <code>.env</code> file in the call_doctor folder and restart the dashboard.
+      The key stays on this computer (git ignores .env).</div>
+    {% endif %}
+    <form method="post" action="/leads/search">
+      <div class="findrow">
+        <label class="field">What<input type="text" name="what" placeholder="saree shops, bakeries, salons…" required></label>
+        <label class="field">Where (any town or area in India)<input type="text" name="place" placeholder="T. Nagar, Chennai · Madurai · Hubli" required></label>
+      </div>
+      <div class="modes">
+        <label class="mode"><input type="radio" name="mode" value="quick" checked><b>Quick search</b>Up to 60 businesses · at most 3 Google requests</label>
+        <label class="mode"><input type="radio" name="mode" value="area"><b>Whole area</b>Sweeps the map square by square to get every one · shows the cost first</label>
+      </div>
+      <button class="btn primary" {{ 'disabled' if not usage.key }}>Search</button>
+    </form>
+    {% if est %}
+    <div class="est">
+      <b>Sweep {{ est.area_name }} for “{{ est.what }}”?</b><br>
+      <span class="muted">{{ est.cells }} map squares of about {{ est.cell_km }} km. Uses about {{ est.cells }}–{{ est.cells * 3 }} Google requests
+      (busy squares get split and use a few more). {{ usage.left }} left this month.</span>
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <form method="post" action="/leads/searches/{{ est.id }}/run"><button class="btn primary small">Run the sweep</button></form>
+        <form method="post" action="/leads/searches/{{ est.id }}/cancel"><button class="btn small">Cancel</button></form>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="panel">
+    <h2>Google requests this month</h2>
+    {% set pct = (usage.used / usage.limit * 100) if usage.limit else 100 %}
+    <div><b>{{ usage.used }}</b> <span class="muted">of {{ usage.limit }} ({{ usage.left }} left)</span></div>
+    <div class="meter"><i class="{{ 'full' if pct >= 100 }}" style="width:{{ [pct, 100]|min }}%"></i></div>
+    <div class="muted" style="font-size:13px">Each request returns up to 20 businesses with their reviews. Google's free allowance is about
+      1,000 such requests a month; the limit here (<code>PLACES_MONTHLY_LIMIT</code> in .env) stops searches before you pay. Check
+      Google's pricing page for current rates.</div>
+
+    <h2 style="margin-top:18px" id="import">Import a list (Justdial or your own sheet)</h2>
+    <form method="post" action="/leads/import" enctype="multipart/form-data" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <input type="file" name="file" accept=".csv,text/csv" required style="font-size:13px;color:var(--muted)">
+      <button class="btn small">Import CSV</button>
+    </form>
+    <div class="muted" style="font-size:13px;margin-top:6px">First row = headers such as Name, Phone, Category, Address, Area, City, Pincode, Website, Rating, Reviews.
+      Rows with a phone number already in the list update that lead instead of adding a copy.</div>
+  </div>
+</div>
+
+{% if searches %}
+<div class="panel">
+  <h2>Recent searches</h2>
+  <table class="srch">
+    <thead><tr><th>Looked for</th><th>Where</th><th>How</th><th>Status</th><th>Found</th><th>New</th><th>Requests</th><th></th></tr></thead>
+    <tbody>{% for s in searches %}
+    <tr><td>{{ s.what }}</td><td>{{ s.area_name or s.place }}</td><td>{{ 'Whole area' if s.mode == 'area' else 'Quick' }}</td>
+      <td class="st-{{ s.status }}" title="{{ s.error }}">{{ s.status }}{% if s.error %} · <span class="muted">{{ s.error|truncate(60) }}</span>{% endif %}</td>
+      <td>{{ s.found }}</td><td>{{ s.new }}</td><td>{{ s.requests }}</td>
+      <td>{% if s.status in ('done', 'stopped', 'failed') %}<form method="post" action="/leads/searches/{{ s.id }}/run"><button class="btn small" title="Search again: refreshes these businesses">Re-run</button></form>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+</div>
+{% endif %}
+
+<div class="panel">
+  <form class="filters" method="get" action="/leads">
+    <label class="field grow">Search names, areas and reviews<input type="text" name="q" value="{{ f.q }}" placeholder="silk, Mylapore, 600017, parking…"></label>
+    <label class="field">City<select name="city"><option value="">Any</option>{% for c in facets.cities %}<option {{ 'selected' if f.city == c.city }}>{{ c.city }}</option>{% endfor %}</select></label>
+    <label class="field">Type<select name="category"><option value="">Any</option>{% for c in facets.categories %}<option {{ 'selected' if f.category == c.category }}>{{ c.category }}</option>{% endfor %}</select></label>
+    <label class="field">Website<select name="website_kind"><option value="">Any</option>{% for k, v in WEBSITE_LABELS.items() %}<option value="{{ k }}" {{ 'selected' if f.website_kind == k }}>{{ v }}</option>{% endfor %}</select></label>
+    <label class="field">Rating<select name="min_rating"><option value="">Any</option>{% for r in ['3', '3.5', '4', '4.5'] %}<option value="{{ r }}" {{ 'selected' if f.min_rating == r }}>{{ r }}+</option>{% endfor %}</select></label>
+    <label class="field">Reviews<select name="min_reviews"><option value="">Any</option>{% for r in ['1', '10', '50', '200'] %}<option value="{{ r }}" {{ 'selected' if f.min_reviews == r }}>{{ r }}+</option>{% endfor %}</select></label>
+    <label class="field">Status<select name="status"><option value="">Any</option>{% for k, v in STATUSES.items() %}<option value="{{ k }}" {{ 'selected' if f.status == k }}>{{ v }}</option>{% endfor %}</select></label>
+    <label class="field">From<select name="source"><option value="">Anywhere</option><option value="google" {{ 'selected' if f.source == 'google' }}>Google Maps</option><option value="csv" {{ 'selected' if f.source == 'csv' }}>Imported lists</option></select></label>
+    <label class="field">Sort<select name="sort">{% for k, v in [('score', 'Best leads'), ('reviews', 'Most reviews'), ('rating', 'Highest rated'), ('newest', 'Newest'), ('name', 'Name')] %}<option value="{{ k }}" {{ 'selected' if (f.sort or 'score') == k }}>{{ v }}</option>{% endfor %}</select></label>
+    <label class="chk"><input type="checkbox" name="phone" value="1" {{ 'checked' if f.phone }}> Has phone</label>
+    {% if f.expired %}<input type="hidden" name="expired" value="1">{% endif %}
+    <button class="btn">Apply</button>{% if qs %}<a class="btn" href="/leads">Clear</a>{% endif %}
+  </form>
+</div>
+
+<div class="panel">
+  <div class="tools">
+    <b>{{ total }} lead{{ 's' if total != 1 }}</b>
+    <span style="flex:1"></span>
+    <form method="post" action="/leads/notes"><input type="hidden" name="qs" value="{{ qs }}">
+      <button class="btn small" title="Claude reads the reviews of the top 20 leads in this view (no talking point yet) and writes a summary and an opening line. Uses your Claude Code plan.">Write talking points (top 20)</button></form>
+    <a class="btn small" href="/leads/export.csv{{ '?' ~ qs if qs }}">Export CSV</a>
+  </div>
+  {% if not rows %}
+    <div class="empty">{% if qs %}No leads match these filters.{% else %}No leads yet. Search Google Maps above, or import a CSV list.{% endif %}</div>
+  {% else %}
+  <table>
+    <thead><tr><th>Score</th><th>Business</th><th>Phone</th><th>Website</th><th>Rating</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for l in rows %}
+    <tr>
+      <td><span class="sc {{ 'hi' if l.score >= 70 else ('mid' if l.score >= 45 else 'lo') }}">{{ l.score }}</span></td>
+      <td><a href="/leads/{{ l.id }}">{{ l.name }}</a>{% if l.source == 'csv' %} <span class="pill sev-low" title="From {{ l.searched_as }}">list</span>{% endif %}
+        <div class="lead-sub">{{ l.category }}{% if l.area or l.city %} · {{ [l.area, l.city]|select|join(', ') }}{% endif %}</div>
+        {% if l.ai_point %}<div class="lead-sub" style="color:#d6caff">“{{ l.ai_point|truncate(110) }}”</div>{% endif %}</td>
+      <td style="white-space:nowrap">{% if l.phone %}<a href="tel:{{ l.phone_intl or l.phone }}">{{ l.phone }}</a>{% else %}<span class="muted">–</span>{% endif %}
+        {% if l.dnd_checked %}<div class="lead-sub" title="Someone checked the Do Not Disturb register">DND checked ✓</div>{% endif %}</td>
+      <td>{% if l.website_kind == 'none' %}<span class="web-none">No website</span>
+        {% elif l.website_kind == 'social' %}<span class="web-social" title="{{ l.website }}">Social page only</span>
+        {% else %}<a class="web-own" href="{{ l.website }}" target="_blank" rel="noopener">{{ l.website|replace('https://', '')|replace('http://', '')|truncate(28) }}</a>{% endif %}</td>
+      <td>{% if l.rating %}<span class="stars">★ {{ l.rating }}</span> <span class="muted">· {{ l.reviews_count }}</span>{% else %}<span class="muted">–</span>{% endif %}</td>
+      <td>{{ STATUSES[l.status] }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if pages > 1 %}
+  <div class="pager">
+    {% if page > 1 %}<a class="btn small" href="/leads?{{ qs ~ '&' if qs }}page={{ page - 1 }}">← Previous</a>{% endif %}
+    <span class="muted" style="padding:5px 8px">Page {{ page }} of {{ pages }}</span>
+    {% if page < pages %}<a class="btn small" href="/leads?{{ qs ~ '&' if qs }}page={{ page + 1 }}">Next →</a>{% endif %}
+  </div>
+  {% endif %}
+  {% endif %}
+  <div class="attrib">Business details and reviews from Google Maps; rows marked “list” come from imported files.</div>
+</div>
+{% endblock %}

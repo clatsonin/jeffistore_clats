@@ -12,6 +12,7 @@ read stored results, so they never wait for Claude.
 """
 from __future__ import annotations
 
+import csv
 import json
 import re
 import shutil
@@ -22,7 +23,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from . import campaigns, insights, issues, jobs, store
+from . import campaigns, insights, issues, jobs, leads, places, store
 from .checklist import Checklist, load_plan
 from .ingest import load_call, parse_text_transcript
 from .models import Call, Report
@@ -105,6 +106,135 @@ def home(request: Request):
     return _page(request, "home.html", "home", k=k, plan=plan, campaign=campaigns.get(cid),
                  changes=changes, tree=stored.tree, fresh=fresh,
                  note=stored.note, recent=reps[:5], jobs=jobs.active())
+
+
+# ---------------------------------------------------------------- leads (outreach)
+
+LEAD_FILTERS = ("q", "city", "category", "website_kind", "source", "phone", "min_rating", "min_reviews",
+                "status", "sort", "expired")
+PER_PAGE = 50
+
+
+def _lead_filters(params) -> tuple[dict, str]:
+    from urllib.parse import urlencode
+    f = {k: params.get(k, "").strip() for k in LEAD_FILTERS if params.get(k, "").strip()}
+    return f, urlencode(f)
+
+
+def _queue_search(search_id: int) -> None:
+    s = leads.get_search(search_id)
+    leads.set_search(search_id, status="queued")
+    jobs.submit_task(f"Leads: {s['what']} in {s['area_name'] or s['place']}",
+                     lambda log: leads.run_search(search_id, log), link="/leads?sort=newest")
+
+
+@app.get("/leads", response_class=HTMLResponse)
+def leads_page(request: Request, page: int = 1, estimate: int = 0, msg: str = "", err: str = ""):
+    expired_now = leads.expire_old()
+    f, qs = _lead_filters(request.query_params)
+    rows, total = leads.find(f, limit=PER_PAGE, offset=(max(page, 1) - 1) * PER_PAGE)
+    est = leads.get_search(estimate) if estimate else None
+    return _page(request, "leads.html", "leads", rows=rows, total=total, page=max(page, 1),
+                 pages=max(1, -(-total // PER_PAGE)), f=f, qs=qs, facets=leads.facets(),
+                 searches=leads.recent_searches(), usage=leads.usage(), est=est if est and est["status"] == "estimated" else None,
+                 msg=msg, err=err, expired_now=expired_now, jobs=jobs.active(),
+                 STATUSES=leads.STATUSES, WEBSITE_LABELS=leads.WEBSITE_LABELS)
+
+
+@app.post("/leads/search")
+def leads_search(what: str = Form(...), place: str = Form(...), mode: str = Form("quick")):
+    try:
+        sid = leads.create_search(what, place, "area" if mode == "area" else "quick")
+    except (ValueError, places.PlacesError) as e:
+        return RedirectResponse(f"/leads?err={_q(str(e))}#find", status_code=303)
+    if mode == "area":
+        return RedirectResponse(f"/leads?estimate={sid}#find", status_code=303)
+    _queue_search(sid)
+    return RedirectResponse("/leads?msg=searching", status_code=303)
+
+
+@app.post("/leads/searches/{search_id}/run")
+def leads_search_run(search_id: int):
+    if leads.get_search(search_id) is None:
+        raise HTTPException(404, "No such search")
+    _queue_search(search_id)
+    return RedirectResponse("/leads?msg=searching", status_code=303)
+
+
+@app.post("/leads/searches/{search_id}/cancel")
+def leads_search_cancel(search_id: int):
+    leads.set_search(search_id, status="cancelled")
+    return RedirectResponse("/leads", status_code=303)
+
+
+@app.post("/leads/import")
+async def leads_import(file: UploadFile = File(...)):
+    raw = await file.read()
+    for enc in ("utf-8-sig", "cp1252", "latin-1"):     # latin-1 always decodes
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    try:
+        out = leads.import_csv(text, file.filename or "upload.csv")
+    except (ValueError, csv.Error) as e:
+        return RedirectResponse(f"/leads?err={_q(str(e))}#import", status_code=303)
+    msg = (f"Imported {file.filename}: {out['added']} new, {out['merged']} already in the list"
+           + (f", {out['skipped']} rows without a name skipped" if out["skipped"] else ""))
+    return RedirectResponse(f"/leads?msg={_q(msg)}&sort=newest", status_code=303)
+
+
+@app.post("/leads/notes")
+def leads_notes(qs: str = Form("")):
+    from urllib.parse import parse_qsl
+    f, _ = _lead_filters(dict(parse_qsl(qs)))
+    ids = leads.needing_notes(f, 20)
+    if not ids:
+        return RedirectResponse(f"/leads?{qs}&msg={_q('Every lead in this view already has a talking point.')}", status_code=303)
+    jobs.submit_task(f"Talking points for {len(ids)} leads", lambda log: leads.write_notes(ids, log), link=f"/leads?{qs}")
+    return RedirectResponse(f"/leads?{qs}", status_code=303)
+
+
+@app.get("/leads/export.csv")
+def leads_export(request: Request):
+    f, _ = _lead_filters(request.query_params)
+    return Response(leads.export_csv(f), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="leads.csv"'})
+
+
+def _calls_for_lead(lead) -> list:
+    """Analysed calls whose meta.json names this lead (lead_id) or its phone number (phone / to)."""
+    want = leads.digits(lead["phone"])
+    out = []
+    for row in store.list_calls():
+        meta_path = Path(row["folder"]) / "meta.json"
+        if not meta_path.exists():
+            continue
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        phone = leads.digits(str(meta.get("phone") or meta.get("to") or ""))
+        if meta.get("lead_id") == lead["id"] or (len(want) == 10 and phone == want):
+            out.append(row)
+    return out
+
+
+@app.get("/leads/{lead_id}", response_class=HTMLResponse)
+def lead_page(request: Request, lead_id: str, saved: int = 0):
+    lead, reviews, found = leads.get(lead_id)
+    if lead is None:
+        raise HTTPException(404, f"No lead '{lead_id}'")
+    return _page(request, "lead.html", "leads", lead=lead, reviews=reviews, found=found,
+                 why=json.loads(lead["score_why"]), hours=json.loads(lead["hours"]), calls=_calls_for_lead(lead),
+                 STATUSES=leads.STATUSES, WEBSITE_LABELS=leads.WEBSITE_LABELS, saved=saved)
+
+
+@app.post("/leads/{lead_id}/update")
+def lead_update(lead_id: str, status: str = Form(None), dnd_checked: str = Form(None), notes: str = Form(None)):
+    leads.update(lead_id, status=status, dnd_checked=dnd_checked is not None, notes=notes)
+    return RedirectResponse(f"/leads/{lead_id}?saved=1", status_code=303)
 
 
 # ---------------------------------------------------------------- calls
@@ -204,7 +334,7 @@ def audio_file(call_id: str):
 @app.get("/api/jobs")
 def api_jobs():
     return JSONResponse([{"id": j.id, "call_id": j.call_id, "kind": j.kind, "status": j.status,
-                          "last": j.log[-1] if j.log else "", "error": j.error}
+                          "last": j.log[-1] if j.log else "", "error": j.error, "link": j.link}
                          for j in jobs.active()])
 
 
