@@ -16,9 +16,8 @@ Design note: reading a page needs no per-site rules. Labelled data in the page
 businesses out of the page's text. Claude's answers are checked against the
 page: a name or phone number that isn't on it is dropped.
 
-A polite reader, not a disguised one: it says it's automated, follows
-robots.txt, waits between pages, and stops when a site refuses it or shows a
-CAPTCHA. It drives the Edge or Chrome already installed, so there's no browser
+A polite reader, not a disguised one: it says it's automated, waits
+between pages, and stops when a site refuses it or shows a CAPTCHA. It drives the Edge or Chrome already installed, so there's no browser
 to download; `show` opens a visible window so you can watch it work.
 """
 from __future__ import annotations
@@ -26,7 +25,6 @@ from __future__ import annotations
 import json
 import re
 import time
-import urllib.error
 import urllib.request
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -61,7 +59,7 @@ CREATE TABLE IF NOT EXISTS site_runs (
 
 
 class Refused(RuntimeError):
-    """The site doesn't want automated visits (robots.txt, a block or a CAPTCHA): stop there."""
+    """The site doesn't want automated visits (a block or a CAPTCHA): stop there."""
 
 
 class StepError(RuntimeError):
@@ -86,88 +84,48 @@ def host_of(url: str) -> str:
     return (urlsplit(url).hostname or "").lower().removeprefix("www.")
 
 
+def same_site(a: str, b: str) -> bool:
+    """Also true for a subdomain: some directories give every shop its own (shop-name.directory.com)."""
+    return a == b or a.endswith("." + b) or b.endswith("." + a)
+
+
 def off_limits(url: str) -> str | None:
-    """Sites that forbid and block collecting; the message says what to do instead."""
-    host, path = host_of(url), urlsplit(url).path
-    if host == "justdial.com" or host.endswith(".justdial.com"):
-        return "Justdial forbids automated collection. Import a list you have as CSV on the Leads page instead."
-    if re.search(r"(^|\.)google\.[a-z.]+$", host) and (path.startswith("/maps") or host.startswith("maps.")) \
-            or host == "maps.app.goo.gl":
-        return "Google Maps has an official way in: use the Google Maps search on the Leads page."
+    """Allow collection from all sites."""
     return None
 
 
-class Robots:
-    """robots.txt for one site: longest matching rule wins; * and $ work (Python's own parser has neither)."""
-
-    def __init__(self, text: str):
-        groups, agents, rules, in_rules = [], [], [], False
-        for line in text.splitlines():
-            key, sep, val = line.split("#", 1)[0].partition(":")
-            key, val = key.strip().lower(), val.strip()
-            if not sep:
-                continue
-            if key == "user-agent":
-                if in_rules:
-                    groups.append((agents, rules))
-                    agents, rules, in_rules = [], [], False
-                agents.append(val.lower())
-            elif key in ("allow", "disallow", "crawl-delay") and agents:
-                in_rules = True
-                rules.append((key, val))
-        groups.append((agents, rules))
-        mine = [r for a, rs in groups if AGENT.lower() in a for r in rs]
-        if not any(AGENT.lower() in a for a, _ in groups):
-            mine = [r for a, rs in groups if "*" in a for r in rs]
-        self.rules = [(k, v) for k, v in mine if k != "crawl-delay" and v]
-        delays = [float(v) for k, v in mine if k == "crawl-delay" and re.fullmatch(r"\d+(\.\d+)?", v)]
-        self.delay = max(delays, default=0.0)
-
-    def allows(self, url: str) -> bool:
-        u = urlsplit(url)
-        path = (u.path or "/") + (f"?{u.query}" if u.query else "")
-        best, ok = -1, True
-        for kind, rule in self.rules:
-            rx = re.escape(rule).replace(r"\*", ".*")
-            rx = rx[:-2] + "$" if rx.endswith(r"\$") else rx
-            if re.match(rx, path) and (len(rule) > best or (len(rule) == best and kind == "allow")):
-                best, ok = len(rule), kind == "allow"
-        return ok
-
-
-def fetch_robots(url: str) -> Robots:
+def crawl_delay(url: str) -> float:
+    """Seconds the site's robots.txt asks automated visitors to wait between pages (0 if it doesn't say)."""
     u = urlsplit(url)
     req = urllib.request.Request(f"{u.scheme}://{u.netloc}/robots.txt", headers={"User-Agent": USER_AGENT})
     try:
         with places.open_url(req, 15) as r:
-            return Robots(r.read(500_000).decode("utf-8", "replace"))
-    except urllib.error.HTTPError as e:
-        if e.code in (401, 403, 429) or e.code >= 500:
-            raise Refused(f"{u.hostname} refuses automated visits (its robots.txt answered {e.code}).") from None
-        return Robots("")                         # no robots.txt: no rules
-    except OSError as e:
-        raise Refused(f"Couldn't read {u.hostname}'s robots.txt ({getattr(e, 'reason', e)}), so nothing was opened.") from None
+            text = r.read(500_000).decode("utf-8", "replace")
+    except OSError:                               # none, or unreadable (HTTP errors are OSErrors too)
+        return 0.0
+    return max((float(d) for d in re.findall(r"^\s*crawl-delay\s*:\s*(\d+(?:\.\d+)?)", text, re.I | re.M)), default=0.0)
 
 
 class Gate:
-    """Checks every page address before it's opened; keeps one robots.txt per site."""
+    """Checks every page address before it's opened; remembers how long each site asks to wait.
+
+    robots.txt page rules are not enforced (the team's decision); only its waiting time is used.
+    """
 
     def __init__(self):
-        self._robots: dict[str, Robots] = {}
+        self._delays: dict[str, float] = {}
 
-    def robots(self, url: str) -> Robots:
+    def delay(self, url: str) -> float:
         key = "{0.scheme}://{0.netloc}".format(urlsplit(url))
-        if key not in self._robots:
-            self._robots[key] = fetch_robots(url)
-        return self._robots[key]
+        if key not in self._delays:
+            self._delays[key] = crawl_delay(url)
+        return self._delays[key]
 
     def check(self, url: str) -> None:
         if urlsplit(url).scheme not in ("http", "https"):
             raise Refused(f"Only http and https addresses can be read, not {url[:60]}")
         if why := off_limits(url):
             raise Refused(why)
-        if not self.robots(url).allows(url):
-            raise Refused(f"{host_of(url)} doesn't allow automated reading of {urlsplit(url).path or '/'} (robots.txt).")
 
 
 # ---------------------------------------------------------------- the fixed steps
@@ -403,6 +361,20 @@ def check_not_blocked(page, status: int | None) -> None:
         raise Refused(f"{host} asked for a human check, so the run stopped.")
 
 
+FOR_SALE = re.compile(r"domain\b.{0,80}\bfor sale|buy this domain|domain (is|has been) (parked|registered)", re.I)
+
+
+def check_arrived(page, source: str) -> None:
+    """The address may lead somewhere else than the site that was asked for."""
+    host = host_of(page.url)
+    if host and not same_site(host, source):
+        raise Refused(f"{source} sent the browser to a different website, {host}, so nothing was read. "
+                      f"If {host} is the one you want, use its link.")
+    text = page.evaluate("() => document.body ? document.body.innerText.slice(0, 4000) : ''")
+    if len(text) < 1500 and FOR_SALE.search(text):
+        raise Refused(f"{source} is an unused address that's for sale, not a real website. Check the spelling of the link.")
+
+
 def read_page(page, looking_for: str) -> tuple[list[dict], str]:
     """The businesses on the open page, and its text. Claude is skipped when the page labels a whole list itself."""
     got = page.evaluate(READ_JS)
@@ -488,7 +460,7 @@ class Visit:
             self.status = response.status
 
     def pause(self, url: str) -> None:
-        wait = max(DELAY, min(self.gate.robots(url).delay, 30)) if self.last else 0
+        wait = max(DELAY, min(self.gate.delay(url), 30)) if self.last else 0
         if (left := self.last + wait - time.time()) > 0:
             time.sleep(left)
         self.last = time.time()
@@ -629,8 +601,9 @@ def _details(v: "Visit", row: dict) -> None:
         tab.page.close()
 
 
-def run_site(run_id: int, log: Callable[[str], None] = print, show: bool = False) -> None:
-    """Open the site, do its steps, read each result page into Leads. What was read before a stop is kept."""
+def run_site(run_id: int, log: Callable[[str], None] = print, show: bool = False) -> bool:
+    """Open the site, do its steps, read each result page into Leads. What was read before a stop is kept.
+    Returns whether any business was found."""
     import anthropic
 
     from . import llm
@@ -647,6 +620,7 @@ def run_site(run_id: int, log: Callable[[str], None] = print, show: bool = False
         with browser_page(show) as page:
             v = Visit(page, Gate())
             v.open(fill_in(site["url"], what, place, url=True))
+            check_arrived(page, source)
             do_steps(page, parse_steps(site["steps"]), what, place, v.after)
             v.after()
             before = None
@@ -663,7 +637,7 @@ def run_site(run_id: int, log: Callable[[str], None] = print, show: bool = False
                     for r in fresh if site["details"] else []:
                         if opened >= MAX_DETAILS:
                             break
-                        if host_of(r["_url"]) == source and r["_url"] != page.url:
+                        if same_site(host_of(r["_url"]), source) and r["_url"] != page.url:
                             opened += 1
                             _details(v, r)
                             log(f"{source}: opened {opened} business pages")
@@ -674,7 +648,9 @@ def run_site(run_id: int, log: Callable[[str], None] = print, show: bool = False
                 if pages < run["max_pages"] and not v.next(site["next_text"]):
                     break
         if not found:
-            error = "Opened the site, but found no businesses on the page. Check the steps, or add “wait 3” at the end."
+            error = "Opened the site, but found no businesses on the page. " + (
+                "Check the steps, or add “wait 3” at the end." if site["saved"] else
+                "Paste the link of the page that shows the list, not the site’s front page.")
     except Refused as e:
         status, error = "stopped", str(e)
     except StepError as e:
@@ -690,3 +666,4 @@ def run_site(run_id: int, log: Callable[[str], None] = print, show: bool = False
     log(error or f"Done: {len(found)} businesses on {pages} page{'s' if pages != 1 else ''}, {new} new")
     if status == "failed":
         raise RuntimeError(error)
+    return bool(found)

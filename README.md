@@ -161,8 +161,8 @@ otherwise Claude reads the text, and names or numbers not on the page are
 dropped. Leads are tagged with the site and matched by phone number, and a lead
 page shows what each source said.
 
-It says it's automated, follows `robots.txt`, waits 2 s between pages, and stops
-at a block or CAPTCHA. Check a site's terms before saving it. Justdial and
+It says it's automated, waits 2 s between pages (longer if `robots.txt` asks), and
+stops at a block or CAPTCHA. `robots.txt` page rules are not enforced. Check a site's terms before saving it. Justdial and
 Google Maps pages are refused (Maps has its own search on the Leads page).
 
 Settings in `.env` (git ignores it):

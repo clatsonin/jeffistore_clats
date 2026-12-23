@@ -27,7 +27,7 @@ class Site(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         Site.seen.append((self.path, self.headers["User-Agent"]))
         if u.path == "/robots.txt":
-            body = "User-agent: *\nDisallow: /private\nDisallow: /*?secret="
+            body = "User-agent: *\nDisallow: /private\nCrawl-delay: 1.5"
         elif u.path == "/list":
             n = int(q.get("page", 1))
             body = f"<h1>{q.get('q')} in {q.get('city')}</h1>" + "".join(
@@ -47,6 +47,10 @@ class Site(BaseHTTPRequestHandler):
             body = "Please verify you are human"
         elif u.path == "/no":
             status, body = 403, "no"
+        elif u.path == "/moved":                  # "localhost" counts as another website than 127.0.0.1
+            body = f'<script>location.href = "http://localhost:{self.server.server_port}/list?q=a&city=b"</script>'
+        elif u.path == "/parked":
+            body = "The domain example.in maybe for sale. Click here for more information."
         elif u.path == "/to-private":
             body = '<a href="/private" target="_blank">Members</a>'
         else:
@@ -109,24 +113,27 @@ def test_labelled_pages_need_no_claude_and_sources_merge(site, monkeypatch):
     assert {s["source"] for s in leads.sources(lead["id"])} == {"csv", "127.0.0.1"}
 
 
-@pytest.mark.parametrize("path, steps, why", [
-    ("/private", "", "robots.txt"), ("/list?secret=1", "", "robots.txt"), ("/captcha", "", "human check"),
-    ("/no", "", "403"), ("/to-private", "click Members", "robots.txt")])
-def test_stops_when_the_site_says_no(site, path, steps, why):
-    r = run(site + path, steps)
+@pytest.mark.parametrize("path, why", [("/captcha", "human check"), ("/no", "403"),
+                                       ("/moved", "different website, localhost"), ("/parked", "for sale")])
+def test_stops_when_the_site_says_no(site, path, why):
+    r = run(site + path)
     assert r["status"] == "stopped" and why in r["error"] and r["found"] == 0
-    assert not any(p.startswith("/private") for p, _ in Site.seen)
+
+
+def test_robots_txt_doesnt_block_but_its_wait_counts(site):
+    r = run(site + "/to-private", "click Members")       # opens in a new tab on the site; listed in robots.txt
+    assert r["status"] == "done" and any(p == "/private" for p, _ in Site.seen)
+    assert scraper.Gate().delay(site) == 1.5 and scraper.Gate().delay("http://127.0.0.1:1/") == 0
+
+
+def test_shops_on_their_own_subdomain_are_the_same_site():
+    assert scraper.same_site("star-mobiles.wheree.com", "wheree.com") and scraper.same_site("a.in", "a.in")
+    assert not scraper.same_site("notwheree.com", "wheree.com")
 
 
 def test_missing_button_is_named(site):
     r = run(site, "click Go now")
     assert r["status"] == "failed" and "Go now" in r["error"]
-
-
-def test_robots_rules():
-    r = scraper.Robots("User-agent: *\nDisallow: /\n\nUser-agent: LeadReader\nDisallow: /a\nAllow: /a/b\nDisallow: /*.pdf$\nCrawl-delay: 5")
-    assert r.delay == 5 and r.allows("http://x/") and not r.allows("http://x/a/c") and r.allows("http://x/a/b/1")
-    assert not r.allows("http://x/f.pdf") and r.allows("http://x/f.pdf?x=1")
 
 
 def test_steps_and_addresses_are_checked():

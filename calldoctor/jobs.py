@@ -91,7 +91,8 @@ def _run() -> None:
         job.status = "running"
         try:
             if job.fn is not None:
-                job.fn(job.log.append)
+                if job.fn(job.log.append) is False:     # nothing to open: "Open" would lead to an empty list
+                    job.link = None
             elif job.kind == "insights":
                 insights.refresh(job.folder, log=job.log.append)
             else:
