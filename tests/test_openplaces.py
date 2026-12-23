@@ -128,3 +128,21 @@ def test_only_leads_we_can_reach(db):
     assert "1 without a phone or email not shown" in TestClient(web.app).get("/leads/db").text
     leads.import_csv("Name,Mobile\nOld,9840000009\n", "b.csv")          # its number turns up later: a lead again
     assert leads.find({})[1] == 3 and leads.facets()["hidden"] == 0
+
+
+def test_whatsapp_link_and_mark(db):
+    leads.import_csv("Name,Phone\nA Mobiles,+91 98400 00001\nB Mobiles,98400 00002\nC Office,044 24345678\n", "a.csv")
+    c = TestClient(web.app)
+    page = c.get("/leads/db").text
+    assert "https://wa.me/919840000001" in page and page.count("https://wa.me/") == 2          # not for the landline
+    assert "https://wa.me/919840000001" in c.get("/leads/csv:9840000001").text
+    r = c.post("/leads/csv:9840000001/whatsapp", data={"on": "yes"}, headers={"referer": "http://testserver/leads/db?city=X"}, follow_redirects=False)
+    assert r.headers["location"] == "/leads/db?city=X"
+    c.post("/leads/csv:9840000002/whatsapp", data={"on": "no"})
+    names = lambda v: [r["name"] for r in leads.find({"whatsapp": v})[0]]
+    assert (names("yes"), names("no"), names("unchecked")) == (["A Mobiles"], ["B Mobiles"], [])
+    assert "<b>1 lead</b>" in c.get("/leads/db?whatsapp=yes").text and ",yes," in c.get("/leads/export.csv?whatsapp=yes").text
+    c.post("/leads/csv:9840000001/whatsapp", data={"on": ""})
+    assert names("unchecked") == ["A Mobiles"] and c.post("/leads/csv:9840000001/whatsapp", data={"on": "maybe"}).status_code == 400
+    c.post("/leads/csv:9840000002/update", data={"status": "to_call"})
+    assert leads.get("csv:9840000002")[0]["whatsapp"] == "no"                                  # saving the lead keeps it

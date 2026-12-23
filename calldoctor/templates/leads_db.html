@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_whatsapp.html" import whatsapp, whatsapp_script %}
 {% block title %}Lead DB · Call Doctor{% endblock %}
 {% block head %}
 {% include "_leads_style.html" %}
@@ -31,6 +32,7 @@
     <label class="field">City or town<select name="city" onchange="this.form.area.value='';this.form.submit()"><option value="">Any</option>{{ opts(facets.cities, 'city', f.city) }}</select></label>
     <label class="field">Area<select name="area"><option value="">Any</option>{{ opts(facets.areas, 'area', f.area) }}</select></label>
     <label class="field">Number<select name="phone">{% for k, v in [('', 'Any'), ('mobile', 'Has a mobile'), ('1', 'Has any phone')] %}<option value="{{ k }}" {{ 'selected' if (f.phone or '') == k }}>{{ v }}</option>{% endfor %}</select></label>
+    <label class="field">WhatsApp<select name="whatsapp">{% for k, v in [('', 'Any'), ('yes', 'Has WhatsApp'), ('no', 'Not on WhatsApp'), ('unchecked', 'Not checked yet')] %}<option value="{{ k }}" {{ 'selected' if (f.whatsapp or '') == k }}>{{ v }}</option>{% endfor %}</select></label>
     <label class="field">Website<select name="website_kind">{% for k, v in [('no_own', 'None of their own'), ('none', 'No website at all'), ('social', 'Only a social page'), ('own', 'Has a website'), ('any', 'Any')] %}<option value="{{ k }}" {{ 'selected' if f.website_kind == k }}>{{ v }}</option>{% endfor %}</select></label>
     <label class="field">Status<select name="status"><option value="">Any</option>{% for k, v in STATUSES.items() %}<option value="{{ k }}" {{ 'selected' if f.status == k }}>{{ v }}</option>{% endfor %}</select></label>
     <label class="field">Source<select name="source"><option value="">Any</option>{% for s in facets.sources %}<option value="{{ s.source }}" {{ 'selected' if f.source == s.source }}>{{ {'google': 'Google Maps', 'csv': 'Imported lists', 'overture': 'Overture Maps'}.get(s.source, s.source) }} ({{ s.n }})</option>{% endfor %}</select></label>
@@ -63,7 +65,7 @@
       <td>{{ l.grp }}{% if l.category and l.category != l.grp %}<div class="lead-sub">{{ l.category }}</div>{% endif %}</td>
       <td>{{ l.area or '–' }}</td><td>{{ l.city or '–' }}{% if l.pincode %}<div class="lead-sub">{{ l.pincode }}</div>{% endif %}</td>
       <td style="white-space:nowrap">{% if l.phone %}<a href="tel:{{ l.phone_intl or l.phone }}">{{ l.phone }}</a>{% else %}<span class="muted">–</span>{% endif %}
-        {% if l.dnd_checked %}<div class="lead-sub">DND checked ✓</div>{% endif %}</td>
+        {% if l.dnd_checked %}<div class="lead-sub">DND checked ✓</div>{% endif %}<div>{{ whatsapp(l) }}</div></td>
       <td>{% if l.website_kind == 'none' %}<span class="web-none">No website</span>
         {% elif l.website_kind == 'social' %}<a class="web-social" href="{{ l.website }}" target="_blank" rel="noopener noreferrer">Social page only</a>
         {% else %}<a class="web-own" href="{{ l.website }}" target="_blank" rel="noopener noreferrer">{{ l.website|replace('https://', '')|replace('http://', '')|truncate(28) }}</a>{% endif %}</td>
@@ -84,4 +86,5 @@
   <div class="attrib">Sources: Google Maps; © Overture Maps Foundation and its contributors (overturemaps.org); websites and lists you added.
     “No website” means the source lists none, so check quickly before you call.</div>
 </div>
+{{ whatsapp_script() }}
 {% endblock %}

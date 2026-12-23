@@ -19,6 +19,7 @@ FORM = """<form action="/list"><label>Search <input name="q"></label>
 
 class Site(BaseHTTPRequestHandler):
     seen: list = []
+    loops: set = set()               # shop ids whose page redirects to itself for ever
 
     def log_message(self, *a):
         pass
@@ -27,6 +28,11 @@ class Site(BaseHTTPRequestHandler):
         u, status = urlsplit(self.path), 200
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         Site.seen.append((self.path, self.headers["User-Agent"]))
+        if u.path == "/shop" and q["id"] in Site.loops:
+            self.send_response(302)
+            self.send_header("Location", self.path)
+            self.end_headers()
+            return
         if u.path == "/robots.txt":
             body = "User-agent: *\nDisallow: /private\nCrawl-delay: 1.5"
         elif u.path == "/list":
@@ -73,7 +79,7 @@ def site(monkeypatch, tmp_path):
             rows[0]["phone"] = phone[1]
         return schema(businesses=rows + [{"name": "Made Up Shop", "phone": "9999999999"}])
     monkeypatch.setattr(llm, "_cached_parse", reader)
-    Site.seen = []
+    Site.seen, Site.loops = [], set()
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Site)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{srv.server_port}"
@@ -116,6 +122,59 @@ def test_ends_at_the_leads_or_minutes_asked_for(site, monkeypatch):
     monkeypatch.setattr(scraper, "_details", lambda v, row: late.append(row))
     r = run(url, details=True, minutes=5)
     assert r["new"] == 0 and "5 minutes were up" in r["error"] and len(late) == 1 and r["pages"] == 1
+
+
+def go_on(run_id):
+    new = scraper.continue_run(run_id)
+    try:
+        scraper.run_site(new, log=lambda *_: None)
+    except RuntimeError:
+        pass
+    return scraper.get_run(new)
+
+
+def shops_opened():
+    return [p for p, _ in Site.seen if p.startswith("/shop")]
+
+
+def test_a_shop_page_that_redirects_in_a_circle_is_skipped(site):
+    Site.loops = {"10"}
+    r = run(site + "/list?q=a&city=b", details=True)
+    assert (r["status"], r["pages"], r["new"], r["more"]) == ("done", 2, 2, 0) and "1 shop page didn't open and was skipped" in r["error"]
+
+
+def test_three_in_a_row_stop_the_run_and_it_can_continue(site, monkeypatch):
+    Site.loops = {"10", "11", "20"}
+    r = run(site + "/list?q=a&city=b", details=True)
+    assert r["status"] == "stopped" and "3 shop pages in a row" in r["error"] and "in a circle" in r["error"] and r["more"] == 1
+    Site.loops = set()
+    Site.seen = []
+    r2 = go_on(r["id"])
+    assert (r2["status"], r2["new"]) == ("done", 1) and shops_opened() == ["/shop?id=20"]        # page 2 only, not from the start
+    with pytest.raises(ValueError, match="nothing left"):
+        scraper.continue_run(r["id"])
+
+
+def test_continue_doesnt_open_the_same_shops_again(site):
+    r = run(site + "/list?q=a&city=b", details=True, most=1)
+    assert r["more"] == 1 and "Press Continue" in r["error"]
+    Site.seen = []
+    r = go_on(r["id"])
+    assert r["new"] == 1 and shops_opened() == ["/shop?id=11"]
+    r = go_on(r["id"])
+    assert r["new"] == 1 and shops_opened()[1:] == ["/shop?id=20"] and leads.find({})[1] == 3
+
+
+def test_continue_after_steps_and_from_the_page(site, monkeypatch):
+    steps = "type Search = {what}\nchoose City = {place}\nclick Find"
+    r = run(site, steps, "cakes", "Madurai", details=True, most=1)
+    monkeypatch.setattr(web.jobs, "submit_task", lambda label, fn, **kw: fn(lambda *_: None))
+    monkeypatch.setattr(scraper, "browser_page", (lambda real: lambda show=False: real(False))(scraper.browser_page))
+    c = TestClient(web.app)
+    assert f"/sites/runs/{r['id']}/continue" in c.get("/sites").text
+    page = c.post(f"/sites/runs/{r['id']}/continue").text
+    assert f"/sites/runs/{r['id']}/continue" not in page and leads.find({})[1] == 2
+    assert "nothing left" in c.post(f"/sites/runs/{r['id']}/continue").text
 
 
 def test_labelled_pages_need_no_claude_and_sources_merge(site, monkeypatch):

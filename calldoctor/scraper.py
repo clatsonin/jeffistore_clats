@@ -40,6 +40,7 @@ USER_AGENT = f"Mozilla/5.0 (compatible; {AGENT}/1.0; automated)"
 DELAY = 2.0              # seconds between page loads (longer if robots.txt asks)
 MAX_LEADS = 1000         # most new leads one run may ask for
 MAX_MINUTES = 120        # longest one run may take
+MAX_MISSES = 3           # shop pages in a row that won't open before the run stops
 CHUNK = 30_000           # characters of page text per Claude request
 MAX_CHUNKS = 3
 
@@ -54,7 +55,10 @@ CREATE TABLE IF NOT EXISTS site_runs (
     max_leads INTEGER NOT NULL DEFAULT 50, max_minutes INTEGER NOT NULL DEFAULT 10,      -- whichever comes first ends it
     status TEXT NOT NULL,        -- queued | running | done | stopped | failed
     pages INTEGER NOT NULL DEFAULT 0, found INTEGER NOT NULL DEFAULT 0, new INTEGER NOT NULL DEFAULT 0,
-    error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+    error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+    more INTEGER NOT NULL DEFAULT 0,             -- 1: ended before the last page, so it can be continued from:
+    at_page INTEGER NOT NULL DEFAULT 0, at_url TEXT NOT NULL DEFAULT '',     -- the page it was on ('' = same address as page 1)
+    opened TEXT NOT NULL DEFAULT '[]'            -- shop pages already read, not opened again
 );
 """
 
@@ -76,6 +80,10 @@ def connect():
         con.execute("ALTER TABLE site_runs DROP COLUMN max_pages")
         con.execute("ALTER TABLE site_runs ADD COLUMN max_leads INTEGER NOT NULL DEFAULT 50")
         con.execute("ALTER TABLE site_runs ADD COLUMN max_minutes INTEGER NOT NULL DEFAULT 10")
+    if "more" not in {r[1] for r in con.execute("PRAGMA table_info(site_runs)")}:
+        for col in ("more INTEGER NOT NULL DEFAULT 0", "at_page INTEGER NOT NULL DEFAULT 0",
+                    "at_url TEXT NOT NULL DEFAULT ''", "opened TEXT NOT NULL DEFAULT '[]'"):
+            con.execute(f"ALTER TABLE site_runs ADD COLUMN {col}")
     return con
 
 
@@ -491,6 +499,9 @@ class Visit:
         except Error as e:
             if self.refused:
                 raise self.refused from None
+            if "TOO_MANY_REDIRECTS" in str(e):
+                raise StepError(f"{host_of(url)} kept sending the browser round in a circle, so the page never opened. Sites "
+                                "do this when they want a sign-in or don't accept automated visits.") from None
             raise StepError(f"Couldn't open {host_of(url)}: {str(e).splitlines()[0][:140]}") from None
         _settle(self.page)
         self.after()
@@ -570,6 +581,18 @@ def create_run(site_id: int, what: str, place: str, max_leads: int = 50, max_min
                             max(1, min(max_minutes, MAX_MINUTES)), _now())).lastrowid
 
 
+def continue_run(run_id: int) -> int:
+    """A new run that goes on from the page where this one ended, with the same limits. Returns its id."""
+    with connect() as con:
+        new = con.execute("INSERT INTO site_runs (site_id, what, place, max_leads, max_minutes, status, created_at, more, at_page, at_url, opened) "
+                          "SELECT site_id, what, place, max_leads, max_minutes, 'queued', ?, 1, at_page, at_url, opened "
+                          "FROM site_runs WHERE id = ? AND more = 1 AND status NOT IN ('queued', 'running')", (_now(), run_id))
+        if not new.rowcount:
+            raise ValueError("There's nothing left to continue in that search.")
+        con.execute("UPDATE site_runs SET more = 0 WHERE id = ?", (run_id,))
+        return new.lastrowid
+
+
 def get_run(run_id: int):
     with connect() as con:
         return con.execute("SELECT * FROM site_runs WHERE id = ?", (run_id,)).fetchone()
@@ -629,7 +652,8 @@ def run_site(run_id: int, log: Callable[[str], None] = print, show: bool = False
     site, what, place = get_site(run["site_id"]), run["what"], run["place"]
     looking = " in ".join(x for x in (what, place) if x)
     source, label = host_of(site["url"]), looking or site["name"]
-    pages, new, found, opened = 0, 0, set(), 0
+    pages, new, found, opened = 0, 0, set(), json.loads(run["opened"])
+    at, misses, skipped = run["at_page"], 0, 0         # at: pages before the one being read
     bare = 0          # found, but with no way to reach them
     end = time.monotonic() + run["max_minutes"] * 60
 
@@ -645,16 +669,24 @@ def run_site(run_id: int, log: Callable[[str], None] = print, show: bool = False
         log(f"Opening {source}")                 # inside: Stop may already have been pressed
         with browser_page(show) as page:
             v = Visit(page, Gate())
-            v.open(fill_in(site["url"], what, place, url=True))
+            v.open(run["at_url"] or fill_in(site["url"], what, place, url=True))
             check_arrived(page, source)
-            do_steps(page, parse_steps(site["steps"]), what, place, v.after)
-            v.after()
+            first = ""
+            if not run["at_url"]:
+                do_steps(page, parse_steps(site["steps"]), what, place, v.after)
+                v.after()
+                first = page.url
+                for _ in range(at):               # continuing where every page has the same address: click on to it
+                    if not v.next(site["next_text"]):
+                        break
             read = set()
             while not full():
                 rows, text = read_page(page, looking)
                 if text in read:                  # "Next" changed nothing, or went round: that was the last page
+                    _set(run_id, more=0)
                     break
                 read.add(text)
+                _set(run_id, more=1, at_page=at, at_url="" if page.url == first else page.url)
                 pages += 1
                 key = lambda r: _squash(r["name"] + r.get("phone", ""))
                 fresh = [r for r in rows if key(r) not in found]
@@ -663,27 +695,42 @@ def run_site(run_id: int, log: Callable[[str], None] = print, show: bool = False
                     for r in fresh if site["details"] else []:
                         if full():
                             break
-                        if same_site(host_of(r["_url"]), source) and r["_url"] != page.url:
-                            opened += 1
-                            _details(v, r)
+                        if same_site(host_of(r["_url"]), source) and r["_url"] not in (page.url, *opened):
+                            try:
+                                _details(v, r)
+                            except StepError as e:            # this one won't open: leave it and go on
+                                skipped, misses = skipped + 1, misses + 1
+                                log(f"{source}: skipped {r['name']}, its page didn't open")
+                                if misses >= MAX_MISSES:
+                                    raise Refused(f"{misses} shop pages in a row didn't open, so it stopped. {e}")
+                                continue
+                            misses = 0
+                            opened.append(r["_url"])
+                            _set(run_id, opened=json.dumps(opened))
                             new += _save([r], source, label, page.url, run["max_leads"] - new)
-                            log(f"{source}: opened {opened} business pages, {new} new")
+                            log(f"{source}: opened {len(opened)} business pages, {new} new")
                 finally:                          # a stop halfway keeps what was read
                     new += _save(rows, source, label, page.url, run["max_leads"] - new)
-                    bare += 0 if full() else sum(not (r.get("phone") or r.get("email")) for r in fresh)
+                    bare += 0 if full() else sum(not (r.get("phone") or r.get("email")) for r in fresh if r["_url"] not in run["opened"])
                 _set(run_id, pages=pages, found=len(found), new=new)
                 log(f"{source}: page {pages}, {len(found)} businesses, {new} new")
-                if full() or not fresh or not v.next(site["next_text"]):
+                if full():
                     break
+                if not fresh or not v.next(site["next_text"]):
+                    _set(run_id, more=0)
+                    break
+                at += 1
         if not found:
             error = "Opened the site, but found no businesses on the page. " + (
                 "Check the steps, or add “wait 3” at the end." if site["saved"] else
                 "Paste the link of the page that shows the list, not the site’s front page.")
         elif full():
-            error = full() + " Run it again for more."
+            error = full() + (" Press Continue for more." if get_run(run_id)["more"] else "")
         elif bare:
             error = f"{bare} of {len(found)} had no phone or email, so they weren't added." + (
                 "" if site["details"] else " Try again with “Open each shop’s own page too”.")
+        if skipped:
+            error = f"{error} {skipped} shop page{'s' if skipped > 1 else ''} didn't open and {'were' if skipped > 1 else 'was'} skipped.".strip()
     except jobs.Stopped:
         _set(run_id, status="stopped", error="You stopped it. What it had already read is kept.", pages=pages, found=len(found), new=new)
         raise

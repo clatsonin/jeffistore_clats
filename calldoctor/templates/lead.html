@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_whatsapp.html" import whatsapp, whatsapp_script %}
 {% block title %}{{ lead.name }} · Leads · Call Doctor{% endblock %}
 {% block head %}
 <style>
@@ -45,7 +46,7 @@
     <div class="panel">
       <h2>Details</h2>
       <dl>
-        <dt>Phone</dt><dd>{% if lead.phone %}<a href="tel:{{ lead.phone_intl or lead.phone }}">{{ lead.phone_intl or lead.phone }}</a>{% else %}<span class="muted">Not found</span>{% endif %}</dd>
+        <dt>Phone</dt><dd>{% if lead.phone %}<a href="tel:{{ lead.phone_intl or lead.phone }}">{{ lead.phone_intl or lead.phone }}</a>{% else %}<span class="muted">Not found</span>{% endif %}<div>{{ whatsapp(lead) }}</div></dd>
         {% if lead.email %}<dt>Email</dt><dd><a href="mailto:{{ lead.email }}">{{ lead.email }}</a></dd>{% endif %}
         <dt>Website</dt><dd>{% if lead.website %}<a href="{{ lead.website }}" target="_blank" rel="noopener">{{ lead.website }}</a> <span class="muted">· {{ WEBSITE_LABELS[lead.website_kind] }}</span>{% else %}<b style="color:var(--pass)">No website</b>{% endif %}</dd>
         <dt>Address</dt><dd>{{ lead.address or '–' }}</dd>
@@ -112,4 +113,5 @@
     </div>
   </div>
 </div>
+{{ whatsapp_script() }}
 {% endblock %}

@@ -57,7 +57,7 @@
   {% if links %}
   <table class="srch" style="margin-top:10px"><thead><tr><th>Page</th><th>Status</th><th>Pages</th><th>Found</th><th>New</th></tr></thead><tbody>
     {% for r in links %}<tr><td><a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.url|replace('https://', '')|truncate(60) }}</a></td>
-      <td><span class="st-{{ r.status }}">{{ r.status|capitalize }}</span>{% if r.error %}<div class="lead-sub">{{ r.error }}</div>{% endif %}</td>
+      <td><span class="st-{{ r.status }}">{{ r.status|capitalize }}</span>{% if r.error %}<div class="lead-sub">{{ r.error }}</div>{% endif %}{% if r.more and r.status not in ('queued', 'running') %}<form method="post" action="/sites/runs/{{ r.id }}/continue" style="margin-top:6px"><button class="btn small" title="Goes on from page {{ r.at_page + 1 }}, without opening the same shops again">Continue</button></form>{% endif %}</td>
       <td>{{ r.pages }}</td><td>{{ r.found }}</td><td>{{ r.new }}</td></tr>{% endfor %}
   </tbody></table>
   {% endif %}

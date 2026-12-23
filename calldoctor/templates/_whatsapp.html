@@ -1,0 +1,25 @@
+{# Opens the chat for one lead (sends nothing) and keeps what the person saw. Needs the script once per page. #}
+{% macro whatsapp(l) %}{% if l.d10|length == 10 and l.d10[0] in '6789' %}<form class="wa" method="post" action="/leads/{{ l.id }}/whatsapp" data-on="{{ l.whatsapp }}">
+  <a class="btn small" href="https://wa.me/91{{ l.d10 }}" target="whatsapp" referrerpolicy="no-referrer" title="Opens the WhatsApp chat with this number. Nothing is sent.">WhatsApp</a>
+  <button class="yn yes" name="on" value="yes" aria-pressed="{{ 'true' if l.whatsapp == 'yes' else 'false' }}" title="The chat opened: this number is on WhatsApp">Yes</button>
+  <button class="yn no" name="on" value="no" aria-pressed="{{ 'true' if l.whatsapp == 'no' else 'false' }}" title="WhatsApp said this number isn't on WhatsApp">No</button>
+</form>{% endif %}{% endmacro %}
+{% macro whatsapp_script() %}<style>
+  .wa { display: inline-flex; gap: 4px; align-items: center; margin-top: 5px; }
+  .yn { border: 1px solid var(--line-2); border-radius: 8px; background: none; color: var(--muted); font: 12.5px "Outfit", system-ui; padding: 3px 8px; cursor: pointer; }
+  .yn.yes[aria-pressed=true] { background: var(--pass-bg); color: var(--pass); border-color: var(--pass); font-weight: 600; }
+  .yn.no[aria-pressed=true] { background: var(--low-bg); color: var(--ink); border-color: var(--muted); font-weight: 600; }
+</style>
+<script>
+  // Save Yes/No without reloading, so your place in the list stays. Pressing the chosen one again clears it.
+  document.addEventListener("submit", async (e) => {
+    const form = e.target.closest("form.wa");
+    if (!form || !e.submitter) return;
+    e.preventDefault();
+    const on = form.dataset.on === e.submitter.value ? "" : e.submitter.value;
+    const r = await fetch(form.action, { method: "POST", body: new URLSearchParams({ on }) }).catch(() => null);
+    if (!r || !r.ok) { alert("That wasn't saved. Is the dashboard still running?"); return; }
+    form.dataset.on = on;
+    for (const b of form.querySelectorAll(".yn")) b.setAttribute("aria-pressed", b.value === on);
+  });
+</script>{% endmacro %}

@@ -112,7 +112,7 @@ def home(request: Request):
 
 # ---------------------------------------------------------------- leads (outreach)
 
-LEAD_FILTERS = ("q", "state", "city", "area", "grp", "category", "website_kind", "source", "phone", "min_rating", "min_reviews",
+LEAD_FILTERS = ("q", "state", "city", "area", "grp", "category", "website_kind", "source", "phone", "whatsapp", "min_rating", "min_reviews",
                 "status", "sort", "expired")
 PER_PAGE = 50
 
@@ -284,6 +284,15 @@ def lead_page(request: Request, lead_id: str, saved: int = 0):
                  STATUSES=leads.STATUSES, WEBSITE_LABELS=leads.WEBSITE_LABELS, saved=saved)
 
 
+@app.post("/leads/{lead_id}/whatsapp")
+def lead_whatsapp(request: Request, lead_id: str, on: str = Form("")):
+    """What the person saw after opening the chat: yes, no, or "" to clear it. Nothing is checked automatically."""
+    if on not in ("yes", "no", ""):
+        raise HTTPException(400, "yes, no or empty")
+    leads.update(lead_id, whatsapp=on)
+    return _back(request)
+
+
 @app.post("/leads/{lead_id}/update")
 def lead_update(lead_id: str, status: str = Form(None), dnd_checked: str = Form(None), notes: str = Form(None)):
     leads.update(lead_id, status=status, dnd_checked=dnd_checked is not None, notes=notes)
@@ -323,6 +332,22 @@ def site_run(site_id: int, what: str = Form(""), place: str = Form(""), max_lead
         return RedirectResponse(f"/sites?err={_q(str(e))}", status_code=303)
     _submit_run(run_id, f"{site['name']}: {' in '.join(x for x in (what, place) if x) or 'all'}", site["url"], show is not None)
     return RedirectResponse("/sites", status_code=303)
+
+
+@app.post("/sites/runs/{run_id}/continue")
+def site_run_continue(run_id: int):
+    """Go on from the page where a search ended (stopped, failed, or at its limit)."""
+    old = scraper.get_run(run_id)
+    if old is None:
+        raise HTTPException(404, "No such search")
+    site = scraper.get_site(old["site_id"])
+    page = "/sites" if site["saved"] else "/leads"
+    try:
+        new = scraper.continue_run(run_id)
+    except ValueError as e:
+        return RedirectResponse(f"{page}?err={_q(str(e))}", status_code=303)
+    _submit_run(new, f"{site['name']}: continuing from page {old['at_page'] + 1}", site["url"], True)
+    return RedirectResponse("/sites" if site["saved"] else "/leads?msg=reading", status_code=303)
 
 
 @app.post("/sites/{site_id}/delete")
