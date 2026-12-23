@@ -12,6 +12,9 @@
   input[type=text], input[type=number], select, textarea { background: var(--panel-3); color: var(--ink); border: 1px solid var(--line-2);
          border-radius: 10px; padding: 8px 10px; font: 15px "Outfit", system-ui; }
   input[type=text]:focus, select:focus { outline: 0; border-color: var(--accent); }
+  .linkrow { display: grid; grid-template-columns: 1fr auto auto; gap: 6px 10px; align-items: end; }
+  .linkrow .field { flex-direction: row; align-items: center; } .linkrow input[type=number] { width: 70px; }
+  .linkrow .opts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 18px; }
   .findrow { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .modes { display: flex; gap: 10px; margin: 12px 0; }
   .mode { flex: 1; border: 1px solid var(--line-2); border-radius: 12px; padding: 9px 12px; cursor: pointer; font-size: 13.5px; }
@@ -44,11 +47,14 @@
 {% block body %}
 {% set st = facets.stats %}
 <div class="page-title">
-  <div><h1>Leads</h1><p>Businesses found on Google Maps or imported from your lists, ranked for the free-website offer.</p></div>
+  <div><h1>Leads</h1><p>Businesses from Google Maps, other websites and your own lists, ranked for the free-website offer.</p></div>
 </div>
 
 {% if err %}<div class="warn" style="margin:0 0 14px">{{ err }}</div>{% endif %}
-{% if msg == 'searching' %}<div class="note" style="margin-bottom:14px">Searching Google now; new leads appear when it's done.</div>
+{% set busy = jobs|selectattr('status', 'in', ['queued', 'running'])|list %}
+{% if msg in ('searching', 'reading') and not busy %}{# finished: the results are below #}
+{% elif msg == 'searching' %}<div class="note" style="margin-bottom:14px">Searching Google now; new leads appear when it's done.</div>
+{% elif msg == 'reading' %}<div class="note" style="margin-bottom:14px">Reading the page now; the shops appear below when it’s done. If a browser window opens, leave it open.</div>
 {% elif msg %}<div class="note" style="margin-bottom:14px">{{ msg }}</div>{% endif %}
 {% if expired_now or facets.expired %}<div class="note" style="margin-bottom:14px">{{ facets.expired }} lead{{ 's' if facets.expired != 1 }} older than the keep period had Google's details cleared (Google's terms). Re-run a search below to fill them in again · <a href="/leads?expired=1">show them</a></div>{% endif %}
 
@@ -60,6 +66,27 @@
   <div class="tile"><div class="lab">No website</div><div class="val">{{ st.no_site or 0 }}</div><div class="sub">none, or only a social page</div></div>
   <div class="tile"><div class="lab">Ready to call</div><div class="val">{{ st.ready or 0 }}</div><div class="sub">phone, no website, open, not called yet</div></div>
   <div class="tile"><div class="lab">Contacted</div><div class="val">{{ st.contacted or 0 }}</div><div class="sub">status past "To call"</div></div>
+</div>
+
+<div class="panel" id="link">
+  <h2>Get leads from a web page</h2>
+  <form class="linkrow" method="post" action="/leads/link">
+    <input type="text" name="url" aria-label="Web page link" placeholder="Paste the link of a page that lists businesses, or one shop’s website" required>
+    <label class="field">Pages<input type="number" name="max_pages" value="1" min="1" max="20" title="How many result pages to read"></label>
+    <button class="btn primary">Get leads</button>
+    <div class="opts">
+      <label class="chk"><input type="checkbox" name="show" value="1" checked> Show the browser while it works</label>
+      <label class="chk"><input type="checkbox" name="details" value="1"> Open each shop’s own page too (slower, finds hidden phone numbers)</label>
+    </div>
+  </form>
+  <div class="lead-sub">Use pages whose terms allow collecting their listings. To search a site with fixed steps, save it under <a href="/sites">Websites</a>.</div>
+  {% if links %}
+  <table class="srch" style="margin-top:10px"><thead><tr><th>Page</th><th>Status</th><th>Pages</th><th>Found</th><th>New</th></tr></thead><tbody>
+    {% for r in links %}<tr><td><a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.url|replace('https://', '')|truncate(60) }}</a></td>
+      <td><span class="st-{{ r.status }}">{{ r.status|capitalize }}</span>{% if r.error %}<div class="lead-sub">{{ r.error }}</div>{% endif %}</td>
+      <td>{{ r.pages }}</td><td>{{ r.found }}</td><td>{{ r.new }}</td></tr>{% endfor %}
+  </tbody></table>
+  {% endif %}
 </div>
 
 <div class="two">
@@ -138,7 +165,7 @@
     <label class="field">Rating<select name="min_rating"><option value="">Any</option>{% for r in ['3', '3.5', '4', '4.5'] %}<option value="{{ r }}" {{ 'selected' if f.min_rating == r }}>{{ r }}+</option>{% endfor %}</select></label>
     <label class="field">Reviews<select name="min_reviews"><option value="">Any</option>{% for r in ['1', '10', '50', '200'] %}<option value="{{ r }}" {{ 'selected' if f.min_reviews == r }}>{{ r }}+</option>{% endfor %}</select></label>
     <label class="field">Status<select name="status"><option value="">Any</option>{% for k, v in STATUSES.items() %}<option value="{{ k }}" {{ 'selected' if f.status == k }}>{{ v }}</option>{% endfor %}</select></label>
-    <label class="field">From<select name="source"><option value="">Anywhere</option><option value="google" {{ 'selected' if f.source == 'google' }}>Google Maps</option><option value="csv" {{ 'selected' if f.source == 'csv' }}>Imported lists</option></select></label>
+    <label class="field">From<select name="source"><option value="">Anywhere</option>{% for s in facets.sources %}<option value="{{ s.source }}" {{ 'selected' if f.source == s.source }}>{{ {'google': 'Google Maps', 'csv': 'Imported lists'}.get(s.source, s.source) }} ({{ s.n }})</option>{% endfor %}</select></label>
     <label class="field">Sort<select name="sort">{% for k, v in [('score', 'Best leads'), ('reviews', 'Most reviews'), ('rating', 'Highest rated'), ('newest', 'Newest'), ('name', 'Name')] %}<option value="{{ k }}" {{ 'selected' if (f.sort or 'score') == k }}>{{ v }}</option>{% endfor %}</select></label>
     <label class="chk"><input type="checkbox" name="phone" value="1" {{ 'checked' if f.phone }}> Has phone</label>
     {% if f.expired %}<input type="hidden" name="expired" value="1">{% endif %}
@@ -155,7 +182,7 @@
     <a class="btn small" href="/leads/export.csv{{ '?' ~ qs if qs }}">Export CSV</a>
   </div>
   {% if not rows %}
-    <div class="empty">{% if qs %}No leads match these filters.{% else %}No leads yet. Search Google Maps above, or import a CSV list.{% endif %}</div>
+    <div class="empty">{% if qs %}No leads match these filters.{% else %}No leads yet. Paste a link above, search Google Maps, or import a CSV list.{% endif %}</div>
   {% else %}
   <table>
     <thead><tr><th>Score</th><th>Business</th><th>Phone</th><th>Website</th><th>Rating</th><th>Status</th></tr></thead>
@@ -163,7 +190,7 @@
     {% for l in rows %}
     <tr>
       <td><span class="sc {{ 'hi' if l.score >= 70 else ('mid' if l.score >= 45 else 'lo') }}">{{ l.score }}</span></td>
-      <td><a href="/leads/{{ l.id }}">{{ l.name }}</a>{% if l.source == 'csv' %} <span class="pill sev-low" title="From {{ l.searched_as }}">list</span>{% endif %}
+      <td><a href="/leads/{{ l.id }}">{{ l.name }}</a>{% if l.source != 'google' %} <span class="pill sev-low" title="{{ l.searched_as }}">{{ 'list' if l.source == 'csv' else l.source }}</span>{% endif %}
         <div class="lead-sub">{{ l.category }}{% if l.area or l.city %} · {{ [l.area, l.city]|select|join(', ') }}{% endif %}</div>
         {% if l.ai_point %}<div class="lead-sub" style="color:#d6caff">“{{ l.ai_point|truncate(110) }}”</div>{% endif %}</td>
       <td style="white-space:nowrap">{% if l.phone %}<a href="tel:{{ l.phone_intl or l.phone }}">{{ l.phone }}</a>{% else %}<span class="muted">–</span>{% endif %}
@@ -185,6 +212,6 @@
   </div>
   {% endif %}
   {% endif %}
-  <div class="attrib">Business details and reviews from Google Maps; rows marked “list” come from imported files.</div>
+  <div class="attrib">Business details and reviews from Google Maps; tagged rows come from the website or imported list shown.</div>
 </div>
 {% endblock %}

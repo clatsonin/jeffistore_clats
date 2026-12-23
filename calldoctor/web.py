@@ -23,7 +23,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from . import campaigns, insights, issues, jobs, leads, places, store
+from . import campaigns, insights, issues, jobs, leads, places, scraper, store
 from .checklist import Checklist, load_plan
 from .ingest import load_call, parse_text_transcript
 from .models import Call, Report
@@ -136,7 +136,7 @@ def leads_page(request: Request, page: int = 1, estimate: int = 0, msg: str = ""
     est = leads.get_search(estimate) if estimate else None
     return _page(request, "leads.html", "leads", rows=rows, total=total, page=max(page, 1),
                  pages=max(1, -(-total // PER_PAGE)), f=f, qs=qs, facets=leads.facets(),
-                 searches=leads.recent_searches(), usage=leads.usage(), est=est if est and est["status"] == "estimated" else None,
+                 searches=leads.recent_searches(), links=[r for r in scraper.recent_runs(20) if not r["saved"]][:5], usage=leads.usage(), est=est if est and est["status"] == "estimated" else None,
                  msg=msg, err=err, expired_now=expired_now, jobs=jobs.active(),
                  STATUSES=leads.STATUSES, WEBSITE_LABELS=leads.WEBSITE_LABELS)
 
@@ -151,6 +151,23 @@ def leads_search(what: str = Form(...), place: str = Form(...), mode: str = Form
         return RedirectResponse(f"/leads?estimate={sid}#find", status_code=303)
     _queue_search(sid)
     return RedirectResponse("/leads?msg=searching", status_code=303)
+
+
+def _submit_run(run_id: int, label: str, url: str, show: bool) -> None:
+    from urllib.parse import urlencode
+    jobs.submit_task(label, lambda log: scraper.run_site(run_id, log, show=show),
+                     link="/leads?" + urlencode({"source": scraper.host_of(url), "sort": "newest"}))
+
+
+@app.post("/leads/link")
+def leads_link(url: str = Form(...), max_pages: int = Form(1), details: str = Form(None), show: str = Form(None)):
+    try:
+        run_id = scraper.add_link(url, details is not None, max_pages)
+    except ValueError as e:
+        return RedirectResponse(f"/leads?err={_q(str(e))}", status_code=303)
+    site = scraper.get_site(scraper.get_run(run_id)["site_id"])
+    _submit_run(run_id, f"Reading {site['name']}", site["url"], show is not None)
+    return RedirectResponse("/leads?msg=reading", status_code=303)
 
 
 @app.post("/leads/searches/{search_id}/run")
@@ -227,7 +244,7 @@ def lead_page(request: Request, lead_id: str, saved: int = 0):
     if lead is None:
         raise HTTPException(404, f"No lead '{lead_id}'")
     return _page(request, "lead.html", "leads", lead=lead, reviews=reviews, found=found,
-                 why=json.loads(lead["score_why"]), hours=json.loads(lead["hours"]), calls=_calls_for_lead(lead),
+                 why=json.loads(lead["score_why"]), sources=leads.sources(lead_id), hours=json.loads(lead["hours"]), calls=_calls_for_lead(lead),
                  STATUSES=leads.STATUSES, WEBSITE_LABELS=leads.WEBSITE_LABELS, saved=saved)
 
 
@@ -235,6 +252,48 @@ def lead_page(request: Request, lead_id: str, saved: int = 0):
 def lead_update(lead_id: str, status: str = Form(None), dnd_checked: str = Form(None), notes: str = Form(None)):
     leads.update(lead_id, status=status, dnd_checked=dnd_checked is not None, notes=notes)
     return RedirectResponse(f"/leads/{lead_id}?saved=1", status_code=303)
+
+
+# ---------------------------------------------------------------- other websites (scraper)
+
+@app.get("/sites", response_class=HTMLResponse)
+def sites_page(request: Request, edit: int = 0, msg: str = "", err: str = ""):
+    return _page(request, "sites.html", "sites", sites=scraper.list_sites(), runs=scraper.recent_runs(),
+                 site=scraper.get_site(edit) if edit else None, msg=msg, err=err, jobs=jobs.active(),
+                 max_pages=scraper.MAX_PAGES)
+
+
+@app.post("/sites")
+def site_save(name: str = Form(""), url: str = Form(...), steps: str = Form(""), next_text: str = Form(""),
+              details: str = Form(None), terms_ok: str = Form(None), site_id: int = Form(0)):
+    back = f"&edit={site_id}" if site_id else ""
+    if terms_ok is None:
+        return RedirectResponse(f"/sites?err={_q('Check the site’s terms first, then tick the box.')}{back}", status_code=303)
+    try:
+        scraper.save_site(name, url, steps, next_text, details is not None, site_id or None)
+    except ValueError as e:
+        return RedirectResponse(f"/sites?err={_q(str(e))}{back}", status_code=303)
+    return RedirectResponse("/sites?msg=Saved", status_code=303)
+
+
+@app.post("/sites/{site_id}/run")
+def site_run(site_id: int, what: str = Form(""), place: str = Form(""), max_pages: int = Form(3),
+             show: str = Form(None)):
+    site = scraper.get_site(site_id)
+    if site is None:
+        raise HTTPException(404, "No such site")
+    try:
+        run_id = scraper.create_run(site_id, what, place, max_pages)
+    except ValueError as e:
+        return RedirectResponse(f"/sites?err={_q(str(e))}", status_code=303)
+    _submit_run(run_id, f"{site['name']}: {' in '.join(x for x in (what, place) if x) or 'all'}", site["url"], show is not None)
+    return RedirectResponse("/sites", status_code=303)
+
+
+@app.post("/sites/{site_id}/delete")
+def site_delete(site_id: int):
+    scraper.delete_site(site_id)
+    return RedirectResponse("/sites?msg=Removed", status_code=303)
 
 
 # ---------------------------------------------------------------- calls

@@ -13,6 +13,8 @@ dependencies = [
   "uvicorn",
   "jinja2",
   "python-multipart",
+  "playwright",
+  "certifi",
 ]
 
 [project.optional-dependencies]

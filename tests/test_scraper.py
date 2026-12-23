@@ -1,0 +1,169 @@
+"""Other websites: a real browser on a small local site; Claude is replaced by a simple reader."""
+import json
+import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from fastapi.testclient import TestClient
+
+from calldoctor import leads, llm, scraper, store, web
+
+SHOPS = {1: [("Meena Bakery", "98400 10001"), ("Raja Sweets", "98400 10002")],
+         2: [("Kavi Cakes", "98400 10003")]}
+FORM = """<form action="/list"><label>Search <input name="q"></label>
+<select name="city" aria-label="City"><option>Salem</option><option>Madurai</option></select><button>Find</button></form>"""
+
+
+class Site(BaseHTTPRequestHandler):
+    seen: list = []
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        u, status = urlsplit(self.path), 200
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        Site.seen.append((self.path, self.headers["User-Agent"]))
+        if u.path == "/robots.txt":
+            body = "User-agent: *\nDisallow: /private\nDisallow: /*?secret="
+        elif u.path == "/list":
+            n = int(q.get("page", 1))
+            body = f"<h1>{q.get('q')} in {q.get('city')}</h1>" + "".join(
+                f'<p>SHOP: <a href="/shop?id={n}{i}">{name}</a></p>' for i, (name, _) in enumerate(SHOPS[n]))
+            if n == 1:
+                body += f'<a href="/list?q={q.get("q")}&city={q.get("city")}&page=2">Next</a>'
+        elif u.path == "/shop":
+            name, phone = SHOPS[int(q["id"][0])][int(q["id"][1])]
+            body = f'<p>SHOP: {name}</p><a href="tel:{phone}">Call</a>'
+        elif u.path == "/labelled":
+            body = '<script type="application/ld+json">' + json.dumps({"@graph": [
+                {"@type": "Organization", "name": "The Directory", "telephone": "1800"},
+                *[{"@type": "ClothingStore", "name": f"Silk {i}", "telephone": f"+91 98400 2000{i}",
+                   "address": {"streetAddress": "1 Main Rd", "addressLocality": "Madurai", "postalCode": "625001"},
+                   "aggregateRating": {"ratingValue": 4.5, "reviewCount": 60}} for i in range(3)]]}) + "</script>"
+        elif u.path == "/captcha":
+            body = "Please verify you are human"
+        elif u.path == "/no":
+            status, body = 403, "no"
+        elif u.path == "/to-private":
+            body = '<a href="/private" target="_blank">Members</a>'
+        else:
+            body = FORM
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain" if u.path == "/robots.txt" else "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+
+@pytest.fixture
+def site(monkeypatch, tmp_path):
+    monkeypatch.setattr(store, "DB_PATH", tmp_path / "db.sqlite")
+    monkeypatch.setattr(scraper, "DELAY", 0)
+
+    def reader(kind, system, user, schema, effort):
+        rows = [{"name": m[1].strip(), "link": m[2] or ""} for m in re.finditer(r"SHOP: ([^\[\n]+)(?:\[(L\d+)\])?", user)]
+        if phone := re.search(r"tel:([\d ]+)", user):
+            rows[0]["phone"] = phone[1]
+        return schema(businesses=rows + [{"name": "Made Up Shop", "phone": "9999999999"}])
+    monkeypatch.setattr(llm, "_cached_parse", reader)
+    Site.seen = []
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_port}"
+    srv.shutdown()
+
+
+def run(url, steps="", what="", place="", pages=5, **kw):
+    rid = scraper.create_run(scraper.save_site("Test", url, steps, **kw), what, place, pages)
+    try:
+        scraper.run_site(rid, log=lambda *_: None)
+    except RuntimeError:
+        pass
+    return scraper.get_run(rid)
+
+
+def test_fixed_steps_search_pages_and_details(site):
+    steps = "type Search = {what}\nchoose City = {place}\nclick Find"
+    r = run(site, steps, "bakeries & sweets", "Madurai", details=True)
+    assert (r["status"], r["error"], r["pages"], r["found"], r["new"]) == ("done", "", 2, 3, 3)
+    rows = {l["name"]: l for l in leads.find({"source": "127.0.0.1"})[0]}
+    assert set(rows) == {"Meena Bakery", "Raja Sweets", "Kavi Cakes"}         # the made-up shop is dropped
+    assert leads.digits(rows["Kavi Cakes"]["phone"]) == "9840010003"          # only on its own page
+    assert any("bakeries+%26+sweets&city=Madurai" in p for p, _ in Site.seen)
+    assert all("automated" in ua for _, ua in Site.seen)
+    src = leads.sources(rows["Kavi Cakes"]["id"])[0]
+    assert src["url"].endswith("/shop?id=20") and src["label"] == "bakeries & sweets in Madurai"
+    assert run(site, steps, "bakeries & sweets", "Madurai", details=True)["new"] == 0
+    assert leads.find({})[1] == 3
+
+
+def test_labelled_pages_need_no_claude_and_sources_merge(site, monkeypatch):
+    monkeypatch.setattr(llm, "_cached_parse", lambda *a, **k: pytest.fail("Claude wasn't needed"))
+    leads.import_csv("Name,Phone,Email\nSilk Zero,9840020000,a@b.in\n", "jd.csv")
+    r = run(site + "/labelled")
+    assert (r["found"], r["new"]) == (3, 2)
+    lead = leads.get("csv:9840020000")[0]
+    assert lead["city"] == "Madurai" and lead["rating"] == 4.5 and lead["email"] == "a@b.in" and lead["score"] == 100
+    assert {s["source"] for s in leads.sources(lead["id"])} == {"csv", "127.0.0.1"}
+
+
+@pytest.mark.parametrize("path, steps, why", [
+    ("/private", "", "robots.txt"), ("/list?secret=1", "", "robots.txt"), ("/captcha", "", "human check"),
+    ("/no", "", "403"), ("/to-private", "click Members", "robots.txt")])
+def test_stops_when_the_site_says_no(site, path, steps, why):
+    r = run(site + path, steps)
+    assert r["status"] == "stopped" and why in r["error"] and r["found"] == 0
+    assert not any(p.startswith("/private") for p, _ in Site.seen)
+
+
+def test_missing_button_is_named(site):
+    r = run(site, "click Go now")
+    assert r["status"] == "failed" and "Go now" in r["error"]
+
+
+def test_robots_rules():
+    r = scraper.Robots("User-agent: *\nDisallow: /\n\nUser-agent: LeadReader\nDisallow: /a\nAllow: /a/b\nDisallow: /*.pdf$\nCrawl-delay: 5")
+    assert r.delay == 5 and r.allows("http://x/") and not r.allows("http://x/a/c") and r.allows("http://x/a/b/1")
+    assert not r.allows("http://x/f.pdf") and r.allows("http://x/f.pdf?x=1")
+
+
+def test_steps_and_addresses_are_checked():
+    with pytest.raises(ValueError, match="Step 2"):
+        scraper.parse_steps("wait 1\nhover Menu")
+    assert scraper.parse_steps('type css:input[name="q"] = {what}') == [("type", 'css:input[name="q"]', "{what}")]
+    for url in ("https://www.justdial.com/Chennai", "https://www.google.com/maps/search/x", "https://maps.google.co.in/"):
+        with pytest.raises(ValueError):
+            scraper.save_site("x", url)
+    assert scraper.off_limits("https://notjustdial.com/") is None
+
+
+def test_paste_a_link_on_the_leads_page(site, monkeypatch):
+    shown = []
+    real = scraper.browser_page
+    monkeypatch.setattr(scraper, "browser_page", lambda show=False: (shown.append(show), real(False))[1])
+    monkeypatch.setattr(web.jobs, "submit_task", lambda label, fn, link=None: fn(lambda *_: None))
+    c = TestClient(web.app)
+    page = c.post("/leads/link", data={"url": site + "/list?q=a&city=b", "max_pages": "2", "details": "1", "show": "1"}).text
+    assert shown == [True] and "Kavi Cakes" in page and "98400 10003" in page
+    assert "/list?q=a" in page and "No sites yet" in c.get("/sites").text       # a pasted link isn't a saved site
+    assert "forbids automated" in c.post("/leads/link", data={"url": "https://www.justdial.com/Madurai/Bakeries"}).text
+    c.post("/leads/link", data={"url": site + "/labelled"})
+    assert shown == [True, False]
+
+
+def test_websites_page(site, monkeypatch):
+    monkeypatch.setattr(web.jobs, "submit_task", lambda label, fn, link=None: fn(lambda *_: None))
+    c = TestClient(web.app)
+    assert "No sites yet" in c.get("/sites").text
+    assert "terms" in c.post("/sites", data={"url": site}).text and not scraper.list_sites()
+    c.post("/sites", data={"url": site + "/labelled?q={what}", "name": "Silk list", "terms_ok": "1"})
+    sid = scraper.list_sites()[0]["id"]
+    assert "needs what" in c.post(f"/sites/{sid}/run", data={}).text
+    page = c.post(f"/sites/{sid}/run", data={"what": "silk", "max_pages": "1"}).text
+    assert "Silk list" in page and "Done" in page
+    assert "Silk 1" in c.get("/leads?source=127.0.0.1").text
+    assert "1 Main Rd" in c.get("/leads/web:9840020001").text
+    c.post(f"/sites/{sid}/delete")
+    assert not scraper.list_sites() and leads.find({})[1] == 3

@@ -45,17 +45,29 @@
     <div class="panel">
       <h2>Details</h2>
       <dl>
-        <dt>Phone</dt><dd>{% if lead.phone %}<a href="tel:{{ lead.phone_intl or lead.phone }}">{{ lead.phone_intl or lead.phone }}</a>{% else %}<span class="muted">Not on Google</span>{% endif %}</dd>
+        <dt>Phone</dt><dd>{% if lead.phone %}<a href="tel:{{ lead.phone_intl or lead.phone }}">{{ lead.phone_intl or lead.phone }}</a>{% else %}<span class="muted">Not found</span>{% endif %}</dd>
+        {% if lead.email %}<dt>Email</dt><dd><a href="mailto:{{ lead.email }}">{{ lead.email }}</a></dd>{% endif %}
         <dt>Website</dt><dd>{% if lead.website %}<a href="{{ lead.website }}" target="_blank" rel="noopener">{{ lead.website }}</a> <span class="muted">· {{ WEBSITE_LABELS[lead.website_kind] }}</span>{% else %}<b style="color:var(--pass)">No website</b>{% endif %}</dd>
         <dt>Address</dt><dd>{{ lead.address or '–' }}</dd>
-        {% if lead.rating %}<dt>{{ 'Google rating' if lead.source == 'google' else 'Rating (from the list)' }}</dt><dd><b style="color:#fdb022">★ {{ lead.rating }}</b> from {{ lead.reviews_count }} reviews</dd>{% endif %}
+        {% if lead.rating %}<dt>{{ 'Google rating' if lead.source == 'google' else 'Rating' }}</dt><dd><b style="color:#fdb022">★ {{ lead.rating }}</b> from {{ lead.reviews_count }} reviews</dd>{% endif %}
         {% if lead.price_level %}<dt>Price level</dt><dd>{{ lead.price_level|capitalize }}</dd>{% endif %}
         {% if lead.business_status %}<dt>On Google</dt><dd>{{ {'OPERATIONAL': 'Open', 'CLOSED_TEMPORARILY': 'Closed for now', 'CLOSED_PERMANENTLY': 'Closed for good'}.get(lead.business_status, lead.business_status) }}</dd>{% endif %}
         {% if hours %}<dt>Hours</dt><dd><ul class="hours">{% for h in hours %}<li>{{ h }}</li>{% endfor %}</ul></dd>{% endif %}
-        <dt>Found by</dt><dd>{% if lead.source == 'csv' %}Imported from {{ lead.searched_as }}{% else %}{% for s in found %}“{{ s.what }}” in {{ s.area_name or s.place }}{% if not loop.last %}; {% endif %}{% else %}{{ lead.searched_as }}{% endfor %}{% endif %}</dd>
+        <dt>Found by</dt><dd>{% if lead.source == 'csv' %}Imported from {{ lead.searched_as }}{% elif lead.source != 'google' %}{{ lead.source }} · {{ lead.searched_as }}{% else %}{% for s in found %}“{{ s.what }}” in {{ s.area_name or s.place }}{% if not loop.last %}; {% endif %}{% else %}{{ lead.searched_as }}{% endfor %}{% endif %}</dd>
         <dt>First seen</dt><dd>{{ lead.first_seen[:10] }}{% if lead.source == 'google' %} · Google data from {{ lead.fetched_at[:10] }}{% endif %}</dd>
       </dl>
       {% if lead.maps_url %}<div style="margin-top:12px"><a class="btn small" href="{{ lead.maps_url }}" target="_blank" rel="noopener">Open in Google Maps</a></div>{% endif %}
+    </div>
+
+    <div class="panel">
+      <h2>Sources</h2>
+      {% for s in sources %}
+      <div class="rev">
+        <div class="head"><b style="color:var(--ink)">{{ {'google': 'Google Maps', 'csv': 'Imported list'}.get(s.source, s.source) }}</b> · {{ s.label }} · {{ s.seen_at[:10] }}
+          {% if s.url.startswith('http') %} · <a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">open page</a>{% endif %}</div>
+        {% if s.data %}<dl style="margin-top:6px;font-size:13.5px">{% for k, v in s.data.items() if k != 'name' %}<dt>{{ k|replace('_', ' ')|capitalize }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>{% endif %}
+      </div>
+      {% else %}<div class="muted">No source recorded.</div>{% endfor %}
     </div>
 
     <div class="panel">

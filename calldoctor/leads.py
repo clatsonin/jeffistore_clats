@@ -12,8 +12,12 @@ reviews and no website of its own comes first. `score` explains itself in
 
 Lists from elsewhere (Justdial exports, the team's own sheets) come in as CSV
 files: rows are matched to existing leads by phone number (last 10 digits) so
-nothing is added twice, and their IDs start with "csv:". When Google later
-finds the same business, the CSV row is merged into it, team fields kept.
+nothing is added twice, and their IDs start with "csv:". Other websites
+(scraper.py) work the same way, with "web:" IDs. When Google later finds the
+same business, the row is merged into it, team fields kept.
+
+`lead_sources` remembers every source that has the business and what that
+source said about it, so a lead found in three places shows all three.
 
 Google's terms limit how long Places data may be kept (place IDs may be kept
 for good). So Google's details are cleared after LEADS_KEEP_DAYS (default 30;
@@ -45,8 +49,8 @@ SORTS = {"score": "score DESC, reviews_count DESC", "reviews": "reviews_count DE
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS leads (
-    id            TEXT PRIMARY KEY,          -- Google place ID, or csv:<phone or name> for imported rows
-    source        TEXT NOT NULL DEFAULT 'google',  -- google | csv (file name in searched_as)
+    id            TEXT PRIMARY KEY,          -- Google place ID, or csv:/web:<phone or name>
+    source        TEXT NOT NULL DEFAULT 'google',  -- where it was first found: google | csv | a site's host name
     name          TEXT NOT NULL DEFAULT '',
     category      TEXT NOT NULL DEFAULT '',  -- Google's main type, e.g. "Clothing store"
     types         TEXT NOT NULL DEFAULT '[]',
@@ -58,6 +62,7 @@ CREATE TABLE IF NOT EXISTS leads (
     lat           REAL, lng REAL,
     phone         TEXT NOT NULL DEFAULT '',
     phone_intl    TEXT NOT NULL DEFAULT '',
+    email         TEXT NOT NULL DEFAULT '',
     website       TEXT NOT NULL DEFAULT '',
     website_kind  TEXT NOT NULL DEFAULT 'none',   -- none | social | own
     maps_url      TEXT NOT NULL DEFAULT '',
@@ -83,6 +88,10 @@ CREATE TABLE IF NOT EXISTS lead_reviews (
     lead_id TEXT NOT NULL, idx INTEGER NOT NULL, author TEXT, author_uri TEXT, rating INTEGER,
     text TEXT, lang TEXT, when_text TEXT, published TEXT, PRIMARY KEY (lead_id, idx)
 );
+CREATE TABLE IF NOT EXISTS lead_sources (     -- every place a lead was found, with that source's own details
+    lead_id TEXT NOT NULL, source TEXT NOT NULL, url TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '',
+    data TEXT NOT NULL DEFAULT '{}', seen_at TEXT NOT NULL, PRIMARY KEY (lead_id, source)
+);
 CREATE TABLE IF NOT EXISTS lead_searches (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     what TEXT NOT NULL, place TEXT NOT NULL,
@@ -101,6 +110,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS leads_fts USING fts5(lead_id UNINDEXED, name,
 def connect():
     con = store.connect()
     con.executescript(SCHEMA)
+    if "email" not in {r[1] for r in con.execute("PRAGMA table_info(leads)")}:      # lists made before other websites
+        con.execute("ALTER TABLE leads ADD COLUMN email TEXT NOT NULL DEFAULT ''")
+        con.execute("INSERT OR IGNORE INTO lead_sources SELECT id, source, maps_url, searched_as, '{}', fetched_at FROM leads")
     return con
 
 
@@ -189,7 +201,7 @@ def upsert(con, place: dict, searched_as: str, search_id: int | None = None) -> 
     lead, reviews = parse_place(place)
     now = _now()
     is_new = con.execute("SELECT 1 FROM leads WHERE id = ?", (lead["id"],)).fetchone() is None
-    twin = _csv_twin(con, lead["phone"]) if is_new else None
+    twin = _twin(con, lead["phone"]) if is_new else None
     cols = list(lead)
     con.execute(
         f"INSERT INTO leads ({','.join(cols)}, searched_as, first_seen, fetched_at, updated_at, expired) "
@@ -203,9 +215,12 @@ def upsert(con, place: dict, searched_as: str, search_id: int | None = None) -> 
                     [(lead["id"], r["idx"], r["author"], r["author_uri"], r["rating"], r["text"], r["lang"],
                       r["when_text"], r["published"]) for r in reviews])
     _index(con, lead["id"])
-    if twin is not None:                 # the same shop came in from a CSV list: keep one, with the team's fields
-        con.execute("UPDATE leads SET status = ?, dnd_checked = ?, notes = ?, first_seen = ? WHERE id = ?",
-                    (twin["status"], twin["dnd_checked"], twin["notes"], twin["first_seen"], lead["id"]))
+    _saw(con, lead["id"], "google", lead["maps_url"], searched_as, {})
+    if twin is not None:                 # the same shop came in from a list or website: keep one, with the team's fields
+        con.execute("UPDATE leads SET status = ?, dnd_checked = ?, notes = ?, first_seen = ?, email = ? WHERE id = ?",
+                    (twin["status"], twin["dnd_checked"], twin["notes"], twin["first_seen"], twin["email"], lead["id"]))
+        con.execute("UPDATE OR IGNORE lead_sources SET lead_id = ? WHERE lead_id = ?", (lead["id"], twin["id"]))
+        con.execute("DELETE FROM lead_sources WHERE lead_id = ?", (twin["id"],))
         con.execute("DELETE FROM leads WHERE id = ?", (twin["id"],))
         con.execute("DELETE FROM leads_fts WHERE lead_id = ?", (twin["id"],))
         is_new = False
@@ -220,10 +235,22 @@ def digits(phone: str) -> str:
     return d[-10:] if len(d) >= 10 else d
 
 
-def _csv_twin(con, phone: str):
+def _saw(con, lead_id: str, source: str, url: str, label: str, data: dict) -> None:
+    con.execute("INSERT INTO lead_sources VALUES (?,?,?,?,?,?) ON CONFLICT(lead_id, source) DO UPDATE SET "
+                "url=excluded.url, label=excluded.label, data=excluded.data, seen_at=excluded.seen_at",
+                (lead_id, source, url, label, json.dumps(data, ensure_ascii=False), _now()))
+
+
+def sources(lead_id: str) -> list[dict]:
+    with connect() as con:
+        rows = con.execute("SELECT * FROM lead_sources WHERE lead_id = ? ORDER BY seen_at", (lead_id,)).fetchall()
+    return [{**dict(r), "data": json.loads(r["data"])} for r in rows]
+
+
+def _twin(con, phone: str):
     if not (d := digits(phone)) or len(d) < 10:
         return None
-    for r in con.execute("SELECT * FROM leads WHERE source = 'csv' AND phone != ''"):
+    for r in con.execute("SELECT * FROM leads WHERE source != 'google' AND phone != ''"):
         if digits(r["phone"]) == d:
             return r
     return None
@@ -365,6 +392,10 @@ def expire_old() -> int:
                         "website_kind='none', rating=NULL, reviews_count=0, price_level='', hours='[]', score=0, "
                         "score_why='[]', ai_summary='', ai_point='', expired=1 WHERE id = ?", (i,))
             con.execute("DELETE FROM lead_reviews WHERE lead_id = ?", (i,))
+            for r in con.execute("SELECT data FROM lead_sources WHERE lead_id = ? AND source != 'google'", (i,)).fetchall():
+                if data := json.loads(r["data"]):         # another source has it too: keep that source's details
+                    _fill(con, i, data)
+                    con.execute("UPDATE leads SET expired = 0, fetched_at = ? WHERE id = ?", (_now(), i))
             _index(con, i)
     return len(ids)
 
@@ -380,7 +411,9 @@ def _where(f: dict) -> tuple[str, list]:
         sql.append("expired = 0")
     if q := _fts(f.get("q", "")):
         sql.append("id IN (SELECT lead_id FROM leads_fts WHERE leads_fts MATCH ?)"); args.append(q)
-    for col in ("city", "category", "status", "website_kind", "source"):
+    if f.get("source"):
+        sql.append("id IN (SELECT lead_id FROM lead_sources WHERE source = ?)"); args.append(f["source"])
+    for col in ("city", "category", "status", "website_kind"):
         if f.get(col):
             sql.append(f"{col} = ?"); args.append(f[col])
     if f.get("phone"):
@@ -413,7 +446,8 @@ def facets() -> dict:
                          "AND status IN ('new', 'to_call')) ready, SUM(status NOT IN ('new', 'to_call')) contacted "
                          "FROM leads WHERE expired = 0").fetchone()
         expired = con.execute("SELECT COUNT(*) FROM leads WHERE expired = 1").fetchone()[0]
-    return {"cities": q("city"), "categories": q("category"), "stats": dict(st), "expired": expired}
+        srcs = con.execute("SELECT source, COUNT(*) n FROM lead_sources GROUP BY source ORDER BY n DESC").fetchall()
+    return {"sources": srcs, "cities": q("city"), "categories": q("category"), "stats": dict(st), "expired": expired}
 
 
 def get(lead_id: str):
@@ -439,7 +473,7 @@ def update(lead_id: str, status: str | None = None, dnd_checked: bool | None = N
             con.execute(f"UPDATE leads SET {', '.join(k + ' = ?' for k in f)} WHERE id = ?", [*f.values(), lead_id])
 
 
-EXPORT_COLS = ["id", "source", "name", "phone_intl", "phone", "category", "area", "city", "state", "pincode", "address",
+EXPORT_COLS = ["id", "source", "name", "phone_intl", "phone", "email", "category", "area", "city", "state", "pincode", "address",
                "website", "website_kind", "rating", "reviews_count", "score", "status", "dnd_checked",
                "ai_point", "maps_url"]
 
@@ -460,6 +494,7 @@ def export_csv(f: dict) -> str:
 CSV_HEADERS = {
     "name": ["business name", "company", "shop name", "store name", "name", "business", "title"],
     "phone": ["phone", "mobile", "contact", "number", "tel", "whatsapp"],
+    "email": ["email", "e-mail", "mail"],
     "category": ["category", "type", "business type", "industry"],
     "address": ["address", "full address", "location"],
     "area": ["area", "locality", "neighbourhood", "neighborhood"],
@@ -502,49 +537,83 @@ def import_csv(text: str, filename: str) -> dict:
     cols = _columns(rows[0])
     if "name" not in cols:
         raise ValueError("Couldn't find a name column. The first row should have headers like Name, Phone, Address, City.")
-    added = merged = skipped = 0
-    now = _now()
+    count = {"added": 0, "merged": 0, "skipped": 0}
     with connect() as con:
-        phones = {digits(r["phone"]): r["id"] for r in con.execute("SELECT id, phone FROM leads WHERE phone != ''")}
+        phones = phone_index(con)
         for row in rows[1:]:
-            get_ = lambda f: row[cols[f]].strip() if f in cols and cols[f] < len(row) else ""
-            name = get_("name")
-            if not name:
-                skipped += 1
-                continue
-            phone, d = get_("phone"), digits(get_("phone"))
-            existing = phones.get(d) if len(d) == 10 else None
-            if existing:                     # already a lead: fill in only what's missing
-                lead = con.execute("SELECT * FROM leads WHERE id = ?", (existing,)).fetchone()
-                fill = {f: get_(f) for f in ("category", "address", "area", "city", "state", "pincode", "website")
-                        if not lead[f] and get_(f)}
-                if fill.get("website"):
-                    fill["website_kind"] = website_kind(fill["website"])
-                if fill:
-                    con.execute(f"UPDATE leads SET {', '.join(k + ' = ?' for k in fill)} WHERE id = ?",
-                                [*fill.values(), existing])
-                    _index(con, existing)
-                merged += 1
-                continue
-            slug = d if len(d) == 10 else re.sub(r"\W+", "-", f"{name} {get_('area')} {get_('city')}".lower()).strip("-")
-            lead = {"id": f"csv:{slug}", "source": "csv", "name": name, "category": get_("category"),
-                    "address": get_("address"), "area": get_("area"), "city": get_("city"), "state": get_("state"),
-                    "pincode": get_("pincode"), "phone": phone, "website": get_("website"),
-                    "website_kind": website_kind(get_("website")), "rating": _num(get_("rating")),
-                    "reviews_count": _num(get_("reviews_count"), int) or 0}
-            lead["score"], why = score(lead)
-            lead["score_why"] = json.dumps(why)
-            if con.execute("SELECT 1 FROM leads WHERE id = ?", (lead["id"],)).fetchone():
-                merged += 1
-                continue
-            c = list(lead)
-            con.execute(f"INSERT INTO leads ({','.join(c)}, searched_as, first_seen, fetched_at, updated_at) "
-                        f"VALUES ({','.join('?' * len(c))}, ?, ?, ?, ?)", [lead[k] for k in c] + [filename, now, now, now])
-            _index(con, lead["id"])
-            if len(d) == 10:
-                phones[d] = lead["id"]
-            added += 1
-    return {"added": added, "merged": merged, "skipped": skipped, "columns": sorted(cols)}
+            data = {f: row[i].strip() for f, i in cols.items() if i < len(row) and row[i].strip()}
+            count[add_business(con, phones, data, "csv", filename)] += 1
+    return {**count, "columns": sorted(cols)}
+
+
+# ---------------------------------------------------------------- one business from a list or a website
+
+ROW_FIELDS = ("category", "address", "area", "city", "state", "pincode", "phone", "email", "website")
+
+
+def split_phones(text: str) -> list[str]:
+    """"0452-2345601 / 98421 00001" -> both numbers, a mobile first (the one most likely to be answered)."""
+    nums = [p.strip() for p in re.split(r"[/,;|]|\bor\b", text or "") if len(re.sub(r"\D", "", p)) >= 6]
+    return sorted(nums, key=lambda p: not re.fullmatch(r"[6-9]\d{9}", digits(p)))
+
+
+def phone_index(con) -> dict[str, str]:
+    """10-digit phone number -> lead id, for matching new rows to leads we have."""
+    return {digits(r["phone"]): r["id"] for r in con.execute("SELECT id, phone FROM leads WHERE phone != ''")}
+
+
+def _fill(con, lead_id: str, data: dict) -> None:
+    """Fill in only what the lead is missing, then rank it again."""
+    lead = dict(con.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone())
+    fill = {f: data[f] for f in ROW_FIELDS if data.get(f) and not lead[f]}
+    if lead["rating"] is None and (rating := _num(data.get("rating", ""))) is not None:
+        fill["rating"], fill["reviews_count"] = rating, _num(data.get("reviews_count", ""), int) or 0
+    if not fill:
+        return
+    if "website" in fill:
+        fill["website_kind"] = website_kind(fill["website"])
+    fill["score"], why = score({**lead, **fill})
+    fill["score_why"] = json.dumps(why)
+    con.execute(f"UPDATE leads SET {', '.join(k + ' = ?' for k in fill)} WHERE id = ?", [*fill.values(), lead_id])
+    _index(con, lead_id)
+
+
+def add_business(con, phones: dict[str, str], data: dict, source: str, label: str, url: str = "") -> str:
+    """Save one business found outside Google: "added", "merged" (already a lead) or "skipped" (no name)."""
+    name = data.get("name", "")
+    if not name:
+        return "skipped"
+    if len(nums := split_phones(data.get("phone", ""))) > 1:
+        data = {**data, "phone": nums[0], "other_phones": ", ".join(nums[1:])}
+    d = digits(data.get("phone", ""))
+    by_name = re.sub(r"\W+", "-", " ".join([name, data.get("area", ""), data.get("city", "")]).lower()).strip("-")
+    slug = d if len(d) == 10 else by_name
+    existing = phones.get(d) if len(d) == 10 else None
+    if existing is None:
+        row = con.execute("SELECT id FROM leads WHERE id IN (?, ?)", (f"csv:{slug}", f"web:{slug}")).fetchone()
+        if row is None:                      # seen before without its phone number
+            row = con.execute("SELECT id FROM leads WHERE id IN (?, ?) AND phone = ''",
+                              (f"csv:{by_name}", f"web:{by_name}")).fetchone()
+        existing = row["id"] if row else None
+    if existing:
+        _fill(con, existing, data)
+        if len(d) == 10:
+            phones.setdefault(d, existing)
+        _saw(con, existing, source, url, label, data)
+        return "merged"
+    lead = {"id": f"{'csv' if source == 'csv' else 'web'}:{slug}", "source": source, "name": name,
+            **{f: data.get(f, "") for f in ROW_FIELDS}, "website_kind": website_kind(data.get("website", "")),
+            "rating": _num(data.get("rating", "")), "reviews_count": _num(data.get("reviews_count", ""), int) or 0}
+    lead["score"], why = score(lead)
+    lead["score_why"] = json.dumps(why)
+    now, c = _now(), list(lead)
+    con.execute(f"INSERT INTO leads ({','.join(c)}, searched_as, first_seen, fetched_at, updated_at) "
+                f"VALUES ({','.join('?' * len(c))}, ?, ?, ?, ?)", [lead[k] for k in c] + [label, now, now, now])
+    _index(con, lead["id"])
+    _saw(con, lead["id"], source, url, label, data)
+    if len(d) == 10:
+        phones[d] = lead["id"]
+    return "added"
 
 
 # ---------------------------------------------------------------- Claude: talking points from reviews

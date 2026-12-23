@@ -13,16 +13,20 @@ database (leads.py) so the dashboard can stop before a monthly limit.
 
 The key is read from the environment or the project's .env file
 (GOOGLE_PLACES_API_KEY), which git ignores. It is never shown or logged.
-Plain urllib keeps this free of extra dependencies.
+Plain urllib does the requests; certifi supplies the certificates, because
+Python on Windows doesn't always find the system's.
 """
 from __future__ import annotations
 
 import json
 import math
 import os
+import ssl
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+import certifi
 
 ENDPOINT = "https://places.googleapis.com/v1/places:searchText"
 ROOT = Path(__file__).resolve().parent.parent
@@ -44,6 +48,10 @@ SKU_LOCATE = "locate"    # Text Search Pro (map box of a town or area)
 
 class PlacesError(RuntimeError):
     """Google refused or couldn't be reached; the message is safe to show (never has the key)."""
+
+
+def open_url(req: urllib.request.Request, timeout: float):
+    return urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context(cafile=certifi.where()))
 
 
 def setting(name: str, default: str = "") -> str:
@@ -71,7 +79,7 @@ def _post(body: dict, fields: str) -> dict:
     req = urllib.request.Request(ENDPOINT, data=json.dumps(body).encode(), method="POST", headers={
         "Content-Type": "application/json", "X-Goog-Api-Key": key, "X-Goog-FieldMask": fields})
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with open_url(req, 30) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         try:

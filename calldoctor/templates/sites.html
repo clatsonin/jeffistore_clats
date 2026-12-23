@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Websites · Call Doctor{% endblock %}
+{% block head %}
+<style>
+  .field { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+  input[type=text], input[type=number], textarea { background: var(--panel-3); color: var(--ink); border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 10px; font: 15px "Outfit", system-ui; min-width: 0; }
+  textarea { min-height: 120px; resize: vertical; font: 13.5px/1.6 ui-monospace, Consolas, monospace; }
+  input:focus, textarea:focus { outline: 0; border-color: var(--accent); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+  .chk { display: flex; gap: 8px; align-items: baseline; font-size: 14px; margin: 8px 0; }
+  .site { border-bottom: 1px solid var(--line); padding: 14px 0; } .site:last-child { border-bottom: 0; padding-bottom: 0; }
+  .site .head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  .site .head .muted { font-size: 13px; overflow-wrap: anywhere; }
+  .run { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; } .run input[type=text] { flex: 1 1 130px; } .run input[type=number] { width: 78px; }
+  .row { display: flex; gap: 8px; margin-top: 8px; }
+  .st-done { color: var(--pass); } .st-failed, .st-stopped { color: var(--high); } .st-running, .st-queued { color: var(--accent); }
+  .help { font-size: 13px; color: var(--muted); }
+  @media (max-width: 1000px) { .two { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
+{% block body %}
+<div class="page-title"><div><h1>Websites</h1><p>Save a site with its fixed steps once, then type what to search. The businesses it finds go to <a href="/leads">Leads</a>.</p></div></div>
+{% if err %}<div class="warn" style="margin:0 0 14px">{{ err }}</div>{% endif %}
+{% if msg %}<div class="note" style="margin-bottom:14px">{{ msg }}</div>{% endif %}
+{% include "_jobs.html" %}
+
+<div class="two">
+  <div class="panel">
+    <h2>Search a saved site</h2>
+    {% for s in sites %}
+    <div class="site">
+      <div class="head"><b>{{ s.name }}</b><span class="muted">{{ s.url }}</span></div>
+      {% set uses = s.url ~ s.steps %}
+      <form class="run" method="post" action="/sites/{{ s.id }}/run">
+        <input type="text" name="what" aria-label="What" placeholder="What, e.g. bakeries" {{ 'required' if '{what}' in uses }}>
+        <input type="text" name="place" aria-label="Where" placeholder="Where, e.g. Madurai" {{ 'required' if '{place}' in uses }}>
+        <input type="number" name="max_pages" aria-label="Pages" title="Result pages to read" value="3" min="1" max="{{ max_pages }}">
+        <button class="btn primary">Fetch</button>
+        <label class="chk" style="margin:0;flex-basis:100%"><input type="checkbox" name="show" value="1" checked> Show the browser while it works</label>
+      </form>
+      <div class="row"><a class="btn small" href="/sites?edit={{ s.id }}#add">Edit</a>
+        <form method="post" action="/sites/{{ s.id }}/delete" onsubmit="return confirm('Remove this site? Leads found on it stay.')"><button class="btn small">Remove</button></form></div>
+    </div>
+    {% else %}<div class="empty">No sites yet. Add the first one here on this page.</div>{% endfor %}
+  </div>
+
+  <div class="panel" id="add">
+    <h2>{{ 'Edit ' ~ site.name if site else 'Add a site' }}</h2>
+    <form method="post" action="/sites">
+      {% if site %}<input type="hidden" name="site_id" value="{{ site.id }}">{% endif %}
+      <label class="field">Address<input type="text" name="url" required value="{{ site.url if site }}" placeholder="https://example.in/search?q={what}&amp;city={place}"></label>
+      <label class="field">Name<input type="text" name="name" value="{{ site.name if site }}" placeholder="Madurai traders list"></label>
+      <label class="field">Steps after it opens, one per line (leave empty if the address is already the list)
+        <textarea name="steps" placeholder="type Search = {what}&#10;choose City = {place}&#10;click Find">{{ site.steps if site }}</textarea></label>
+      <div class="help">Use the words you see on the page: <code>type Field = text</code>, <code>choose List = option</code>, <code>click Button</code>, <code>press Enter</code>, <code>wait 2</code>.
+        <code>{what}</code> and <code>{place}</code> become your search.</div>
+      <label class="field" style="margin-top:10px">Next-page button, if it isn’t called “Next”<input type="text" name="next_text" value="{{ site.next_text if site }}" placeholder="found automatically"></label>
+      <label class="chk"><input type="checkbox" name="details" value="1" {{ 'checked' if site and site.details }}><span>Open each business’s own page too <span class="muted">(slower; for sites that hide the phone number until you open it)</span></span></label>
+      <label class="chk"><input type="checkbox" name="terms_ok" value="1" required><span>I checked this site’s terms and they allow collecting its listings</span></label>
+      <button class="btn primary">Save site</button>{% if site %} <a class="btn" href="/sites">Cancel</a>{% endif %}
+    </form>
+  </div>
+</div>
+
+{% if runs %}
+<div class="panel">
+  <h2>Recent searches</h2>
+  <table><thead><tr><th>Site</th><th>Looked for</th><th>Status</th><th>Pages</th><th>Found</th><th>New</th></tr></thead><tbody>
+  {% for r in runs %}<tr><td>{{ r.site }}</td><td>{{ [r.what, r.place]|select|join(' in ') or 'everything' }}</td>
+    <td><span class="st-{{ r.status }}">{{ r.status|capitalize }}</span>{% if r.error %}<div class="help">{{ r.error }}</div>{% endif %}</td>
+    <td>{{ r.pages }}</td><td>{{ r.found }}</td><td>{{ r.new }}</td></tr>{% endfor %}
+  </tbody></table>
+</div>
+{% endif %}
+<p class="help">It reads slowly, says it’s automated, follows each site’s robots.txt, and stops if a site blocks it or shows a CAPTCHA. Reading a page uses your Claude Code plan unless the page labels its businesses itself.</p>
+{% endblock %}

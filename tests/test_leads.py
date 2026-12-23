@@ -143,6 +143,24 @@ def test_csv_import_merges_duplicates(google):
         leads.import_csv("Phone,City\n123,Chennai\n", "x.csv")
 
 
+def test_two_numbers_in_one_cell(google):
+    leads.import_csv("Name,Phone\nSelvam Stores,0452-2345601 / 98421 00001\n", "a.csv")
+    leads.import_csv("Name,Mobile\nSelvam,+91 98421 00001\n", "b.csv")
+    lead = leads.get("csv:9842100001")[0]
+    assert lead["phone"] == "98421 00001" and leads.find({})[1] == 1
+
+
+def test_details_from_another_source_survive_expiry(google):
+    leads.import_csv("Name,Phone,City\nShop 1,044 2434 5601,Chennai\n", "a.csv")
+    leads.run_search(leads.create_search("saree shops", "T. Nagar", "quick"), log=lambda *_: None)
+    assert {s["source"] for s in leads.sources("P1")} == {"csv", "google"}
+    with leads.connect() as con:
+        con.execute("UPDATE leads SET fetched_at = '2020-01-01T00:00:00+00:00' WHERE id = 'P1'")
+    leads.expire_old()
+    lead, revs, _ = leads.get("P1")
+    assert lead["phone"] == "044 2434 5601" and lead["expired"] == 0 and lead["rating"] is None and not revs
+
+
 def test_old_google_details_expire(google, monkeypatch):
     leads.run_search(leads.create_search("saree shops", "T. Nagar", "quick"), log=lambda *_: None)
     with leads.connect() as con:

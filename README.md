@@ -140,6 +140,31 @@ The **Leads** tab finds businesses to call.
 * A call links to its lead when its `meta.json` has `"lead_id"` or the lead's
   phone number as `"phone"` or `"to"`.
 
+### Other websites
+
+The **Websites** page reads businesses from any site that allows it. Save a site
+once (address + the steps you'd do by hand), then type what to search:
+
+```
+type Search = {what}
+choose City = {place}
+click Find
+```
+
+For a single page, paste its link into **Get leads from a web page** on the Leads
+page. *Show the browser while it works* opens a visible window.
+
+It opens the site in the installed Edge or Chrome, does the steps, reads each
+result page, follows *Next*, and can open each business's own page for hidden
+phone numbers. Pages that label their businesses (schema.org) are read directly;
+otherwise Claude reads the text, and names or numbers not on the page are
+dropped. Leads are tagged with the site and matched by phone number, and a lead
+page shows what each source said.
+
+It says it's automated, follows `robots.txt`, waits 2 s between pages, and stops
+at a block or CAPTCHA. Check a site's terms before saving it. Justdial and
+Google Maps pages are refused (Maps has its own search on the Leads page).
+
 Settings in `.env` (git ignores it):
 
 ```

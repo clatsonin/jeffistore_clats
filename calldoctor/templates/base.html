@@ -118,6 +118,7 @@
   'kpi': '<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-6"/>',
   'bulb': '<path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V18h6v-1.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/>',
   'pin': '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/>',
+  'globe': '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
   'list': '<path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/>',
 } %}
 {% macro icon(name, size=20) %}<svg width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{{ icons[name]|safe }}</svg>{% endmacro %}
@@ -154,6 +155,7 @@
     <a href="/plan" class="{{ 'on' if active == 'plan' }}">{{ icon('list') }} Call plan</a>
     <div class="nav-sec">Outreach</div>
     <a href="/leads" class="{{ 'on' if active == 'leads' }}">{{ icon('pin') }} Leads</a>
+    <a href="/sites" class="{{ 'on' if active == 'sites' }}">{{ icon('globe') }} Websites</a>
     <div class="spacer"></div>
     <div class="foot">Reads calls only.<br>Never changes the agent.</div>
   </nav>
