@@ -148,10 +148,12 @@ website of their own (none at all, or only a Facebook-type page).
 * Filters, full-text search over names, areas and review text, CSV export, team
   status / "Do Not Disturb checked" / notes per lead, and **Write talking points**
   (Claude reads the reviews and writes an opening line for the call).
-* **WhatsApp**: the button on a lead with a mobile opens `wa.me` for that number (nothing is
-  sent); press **Yes** or **No** for what you saw, then filter by it. It's one at a time on
-  purpose: WhatsApp bans accounts for automated use, and a business needs the person's
-  permission before messaging them.
+* **WhatsApp**: **Check photo** on a lead reads WhatsApp's public page for that number, signed
+  out. A photo or business name means it's on WhatsApp, so the lead is marked **Yes**. Without
+  one it's marked **Ask on call**, as many people have no photo or hide it. **Open** opens the
+  chat (nothing is sent), and you can set the mark yourself. Filter the Lead DB by it. It's one
+  lead per press on purpose: WhatsApp doesn't allow collecting details in bulk, and a business
+  needs the person's permission before messaging them.
 * Categories come from `GROUPS` in `leads.py`: words in the business type, then in the name.
 * A call links to its lead when its `meta.json` has `"lead_id"` or the lead's
   phone number as `"phone"` or `"to"`.

@@ -1,17 +1,31 @@
-{# Opens the chat for one lead (sends nothing) and keeps what the person saw. Needs the script once per page. #}
+{# One lead's WhatsApp: check for a photo, open the chat (sends nothing), and the mark. Needs the script once per page. #}
 {% macro whatsapp(l) %}{% if l.d10|length == 10 and l.d10[0] in '6789' %}<form class="wa" method="post" action="/leads/{{ l.id }}/whatsapp" data-on="{{ l.whatsapp }}">
-  <a class="btn small" href="https://wa.me/91{{ l.d10 }}" target="whatsapp" referrerpolicy="no-referrer" title="Opens the WhatsApp chat with this number. Nothing is sent.">WhatsApp</a>
-  <button class="yn yes" name="on" value="yes" aria-pressed="{{ 'true' if l.whatsapp == 'yes' else 'false' }}" title="The chat opened: this number is on WhatsApp">Yes</button>
-  <button class="yn no" name="on" value="no" aria-pressed="{{ 'true' if l.whatsapp == 'no' else 'false' }}" title="WhatsApp said this number isn't on WhatsApp">No</button>
+  <button class="btn small check" type="button" title="Looks for a WhatsApp photo or business name on this number. Found: marks Yes. Not found: marks Ask on call.">Check photo</button>
+  <a class="btn small" href="https://wa.me/91{{ l.d10 }}" target="whatsapp" referrerpolicy="no-referrer" title="Opens the WhatsApp chat with this number. Nothing is sent.">Open</a>
+  <span class="marks">
+  {%- for k, v, t in [('yes', 'Yes', 'A photo or name shows, the chat opened, or they told you: it is on WhatsApp'), ('no', 'No', 'WhatsApp or the shop said this number is not on WhatsApp'), ('ask', 'Ask on call', 'No photo shows, so ask them on the call')] %}
+  <button class="yn {{ k }}" name="on" value="{{ k }}" aria-pressed="{{ 'true' if l.whatsapp == k else 'false' }}" title="{{ t }}">{{ v }}</button>
+  {%- endfor %}
+  </span>
+  <span class="said" role="status"></span>
 </form>{% endif %}{% endmacro %}
 {% macro whatsapp_script() %}<style>
-  .wa { display: inline-flex; gap: 4px; align-items: center; margin-top: 5px; }
-  .yn { border: 1px solid var(--line-2); border-radius: 8px; background: none; color: var(--muted); font: 12.5px "Outfit", system-ui; padding: 3px 8px; cursor: pointer; }
+  .wa { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 5px; max-width: 230px; }
+  .wa .marks { display: inline-flex; gap: 4px; }
+  .wa .said { flex-basis: 100%; font-size: 12.5px; color: var(--muted); white-space: normal; }
+  .wa .said:empty { display: none; }
+  .yn { border: 1px solid var(--line-2); border-radius: 8px; background: none; color: var(--muted); font: 12.5px "Outfit", system-ui; padding: 3px 8px; cursor: pointer; white-space: nowrap; }
   .yn.yes[aria-pressed=true] { background: var(--pass-bg); color: var(--pass); border-color: var(--pass); font-weight: 600; }
-  .yn.no[aria-pressed=true] { background: var(--low-bg); color: var(--ink); border-color: var(--muted); font-weight: 600; }
+  .yn.no[aria-pressed=true], .yn.ask[aria-pressed=true] { background: var(--low-bg); color: var(--ink); border-color: var(--muted); font-weight: 600; }
 </style>
 <script>
-  // Save Yes/No without reloading, so your place in the list stays. Pressing the chosen one again clears it.
+  // Everything here saves without reloading, so your place in the list stays.
+  const waShow = (form, on, said) => {
+    form.dataset.on = on;
+    for (const b of form.querySelectorAll(".yn")) b.setAttribute("aria-pressed", b.value === on);
+    form.querySelector(".said").textContent = said;
+  };
+  // Pressing the chosen mark again clears it.
   document.addEventListener("submit", async (e) => {
     const form = e.target.closest("form.wa");
     if (!form || !e.submitter) return;
@@ -19,7 +33,16 @@
     const on = form.dataset.on === e.submitter.value ? "" : e.submitter.value;
     const r = await fetch(form.action, { method: "POST", body: new URLSearchParams({ on }) }).catch(() => null);
     if (!r || !r.ok) { alert("That wasn't saved. Is the dashboard still running?"); return; }
-    form.dataset.on = on;
-    for (const b of form.querySelectorAll(".yn")) b.setAttribute("aria-pressed", b.value === on);
+    waShow(form, on, "");
+  });
+  document.addEventListener("click", async (e) => {
+    const button = e.target.closest(".wa .check");
+    if (!button) return;
+    const form = button.closest("form");
+    button.disabled = true;
+    form.querySelector(".said").textContent = "Checking…";
+    const r = await fetch(form.action + "/check", { method: "POST" }).then((r) => r.json()).catch(() => null);
+    button.disabled = false;
+    waShow(form, r ? r.on : form.dataset.on, r ? r.said : "That didn't work. Is the dashboard still running?");
   });
 </script>{% endmacro %}

@@ -146,3 +146,47 @@ def test_whatsapp_link_and_mark(db):
     assert names("unchecked") == ["A Mobiles"] and c.post("/leads/csv:9840000001/whatsapp", data={"on": "maybe"}).status_code == 400
     c.post("/leads/csv:9840000002/update", data={"status": "to_call"})
     assert leads.get("csv:9840000002")[0]["whatsapp"] == "no"                                  # saving the lead keeps it
+
+
+def wa_page(title="Share on WhatsApp", image="https://static.whatsapp.net/x.png", body="Chat on WhatsApp with +91 98400 00001"):
+    return (f'<meta property="og:title" content="{title}" /><meta property="og:image" content="{image}" />'
+            f'<meta property="og:site_name" content="WhatsApp.com" /><h3>{body}</h3>')
+
+
+def test_whatsapp_photo_check(db, monkeypatch):
+    from calldoctor import whatsapp
+    photo = "https://pps.whatsapp.net/v/1.jpg?a=1&amp;b=2"
+    assert whatsapp.read(wa_page("A &amp; B Mobiles", photo, "")) == (True, "A & B Mobiles")
+    assert whatsapp.read(wa_page(image=photo)) == (True, "")
+    assert whatsapp.read(wa_page("A Mobiles", body="")) == (True, "A Mobiles")                # a business without a photo
+    assert whatsapp.read(wa_page()) == (False, "")
+    for other in ("", "<h1>Too many requests</h1>", wa_page(body="")):                         # never guessed
+        with pytest.raises(ValueError):
+            whatsapp.read(other)
+
+    leads.import_csv("Name,Phone\nA Mobiles,+91 98400 00001\nC Office,044 24345678\n", "a.csv")
+    c = TestClient(web.app)
+    page = {"html": wa_page()}
+    asked = []
+
+    class Reply:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self, n): return page["html"].encode()
+
+    monkeypatch.setattr(whatsapp, "GAP", 0)
+    monkeypatch.setattr(whatsapp.urllib.request, "urlopen", lambda req, timeout: asked.append(req.full_url) or Reply())
+    press = lambda i="csv:9840000001": c.post(f"/leads/{i}/whatsapp/check")
+    mark = lambda: leads.get("csv:9840000001")[0]["whatsapp"]
+    assert "Check photo" in c.get("/leads/db").text
+    assert press().json()["on"] == mark() == "ask" and "phone=919840000001&" in asked[0]
+    assert "<b>1 lead</b>" in c.get("/leads/db?whatsapp=ask").text
+    page["html"] = "blocked"
+    assert "by hand" in press().json()["said"] and mark() == "ask"
+    page["html"] = wa_page("A Mobiles", photo, "")
+    assert "A Mobiles" in press().json()["said"] and mark() == "yes"
+    page["html"] = wa_page()
+    assert press().json()["on"] == mark() == "yes"                                             # no photo doesn't undo a yes
+    n = len(asked)
+    office = leads.find({"q": "Office"})[0][0]["id"]
+    assert "Only mobile" in press(office).json()["said"] and len(asked) == n and press("nope").status_code == 404

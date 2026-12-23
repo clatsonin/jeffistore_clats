@@ -24,7 +24,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from . import campaigns, insights, issues, jobs, leads, openplaces, places, scraper, store
+from . import campaigns, insights, issues, jobs, leads, openplaces, places, scraper, store, whatsapp
 from .checklist import Checklist, load_plan
 from .ingest import load_call, parse_text_transcript
 from .models import Call, Report
@@ -286,11 +286,32 @@ def lead_page(request: Request, lead_id: str, saved: int = 0):
 
 @app.post("/leads/{lead_id}/whatsapp")
 def lead_whatsapp(request: Request, lead_id: str, on: str = Form("")):
-    """What the person saw after opening the chat: yes, no, or "" to clear it. Nothing is checked automatically."""
-    if on not in ("yes", "no", ""):
-        raise HTTPException(400, "yes, no or empty")
+    """What the person saw or was told: yes, no, ask (on the call), or "" to clear it."""
+    if on not in ("yes", "no", "ask", ""):
+        raise HTTPException(400, "yes, no, ask or empty")
     leads.update(lead_id, whatsapp=on)
     return _back(request)
+
+
+@app.post("/leads/{lead_id}/whatsapp/check")
+def lead_whatsapp_check(lead_id: str):
+    """Look for a WhatsApp photo on this one number: found marks yes, not found marks ask (a yes or no stays)."""
+    lead = leads.get(lead_id)[0]
+    if lead is None:
+        raise HTTPException(404, "No such lead")
+    on = lead["whatsapp"]
+    try:
+        shows, name = whatsapp.check(lead["d10"])
+    except ValueError as e:
+        return {"on": on, "said": str(e)}
+    if shows:
+        on, said = "yes", f"On WhatsApp as “{name}”. Is that this shop?" if name else "On WhatsApp: a photo shows."
+    elif on in ("yes", "no"):
+        said = "No photo shows. Your mark was kept."
+    else:
+        on, said = "ask", "No photo shows. Ask them on the call."
+    leads.update(lead_id, whatsapp=on)
+    return {"on": on, "said": said}
 
 
 @app.post("/leads/{lead_id}/update")

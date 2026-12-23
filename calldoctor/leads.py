@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS leads (
     name          TEXT NOT NULL DEFAULT '',
     grp           TEXT NOT NULL DEFAULT '',  -- the team's category (GROUPS)
     d10           TEXT NOT NULL DEFAULT '',  -- the phone's last 10 digits; mobiles start with 6-9
-    whatsapp      TEXT NOT NULL DEFAULT '',  -- yes | no, set by the team after opening the chat; '' = not checked
+    whatsapp      TEXT NOT NULL DEFAULT '',  -- yes | no | ask (no photo shows: ask on the call); '' = not checked
     category      TEXT NOT NULL DEFAULT '',  -- Google's main type, e.g. "Clothing store"
     types         TEXT NOT NULL DEFAULT '[]',
     address       TEXT NOT NULL DEFAULT '',
@@ -479,7 +479,7 @@ def _where(f: dict) -> tuple[str, list]:
         sql.append(f"length(d10) = 10 AND {MOBILE}")
     elif f.get("phone"):
         sql.append("phone != ''")
-    if f.get("whatsapp") in ("yes", "no"):
+    if f.get("whatsapp") in ("yes", "no", "ask"):
         sql.append("whatsapp = ?"); args.append(f["whatsapp"])
     elif f.get("whatsapp") == "unchecked":
         sql.append(f"whatsapp = '' AND length(d10) = 10 AND {MOBILE}")
@@ -534,7 +534,7 @@ def get(lead_id: str):
 def update(lead_id: str, status: str | None = None, dnd_checked: bool | None = None, notes: str | None = None,
            whatsapp: str | None = None) -> None:
     f = {}
-    if whatsapp in ("yes", "no", ""):
+    if whatsapp in ("yes", "no", "ask", ""):
         f["whatsapp"] = whatsapp
     if status in STATUSES:
         f["status"] = status
@@ -672,8 +672,8 @@ def _join(con, keep: str, extra) -> None:
     _fill(con, keep, {**{f: extra[f] for f in ROW_FIELDS}, "rating": str(extra["rating"] or ""),
                       "reviews_count": str(extra["reviews_count"])})
     con.execute("UPDATE leads SET dnd_checked = MAX(dnd_checked, ?), notes = TRIM(notes || char(10) || ?, char(10)), "
-                "first_seen = MIN(first_seen, ?), whatsapp = CASE WHEN whatsapp = '' THEN ? ELSE whatsapp END WHERE id = ?",
-                (extra["dnd_checked"], extra["notes"], extra["first_seen"], extra["whatsapp"], keep))
+                "first_seen = MIN(first_seen, ?), whatsapp = CASE WHEN whatsapp IN ('', 'ask') AND ? != '' THEN ? ELSE whatsapp END WHERE id = ?",
+                (extra["dnd_checked"], extra["notes"], extra["first_seen"], extra["whatsapp"], extra["whatsapp"], keep))
     if not con.execute("SELECT 1 FROM lead_reviews WHERE lead_id = ?", (keep,)).fetchone():
         con.execute("UPDATE lead_reviews SET lead_id = ? WHERE lead_id = ?", (keep, extra["id"]))
     for table in ("lead_sources", "lead_found"):
