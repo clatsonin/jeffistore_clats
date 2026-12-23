@@ -12,18 +12,19 @@ read stored results, so they never wait for Claude.
 """
 from __future__ import annotations
 
+import time
 import csv
 import json
 import re
 import shutil
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from . import campaigns, insights, issues, jobs, leads, places, scraper, store
+from . import campaigns, insights, issues, jobs, leads, openplaces, places, scraper, store
 from .checklist import Checklist, load_plan
 from .ingest import load_call, parse_text_transcript
 from .models import Call, Report
@@ -40,6 +41,7 @@ OPEN = insights.OPEN
 templates.env.globals["campaign_list"] = campaigns.list_campaigns
 templates.env.globals.update(METRICS=insights.METRICS, OUTCOMES=insights.OUTCOMES,
                              OUTCOME_LABELS=insights.OUTCOME_LABELS, CHANGE_TYPES=issues.CHANGE_TYPES)
+templates.env.globals["jobs_pending"] = jobs.pending
 templates.env.globals["open_issue_count"] = lambda c=None: sum(r["status"] in OPEN for r in store.list_issues(c))
 
 
@@ -110,7 +112,7 @@ def home(request: Request):
 
 # ---------------------------------------------------------------- leads (outreach)
 
-LEAD_FILTERS = ("q", "city", "category", "website_kind", "source", "phone", "min_rating", "min_reviews",
+LEAD_FILTERS = ("q", "state", "city", "area", "grp", "category", "website_kind", "source", "phone", "min_rating", "min_reviews",
                 "status", "sort", "expired")
 PER_PAGE = 50
 
@@ -125,17 +127,42 @@ def _queue_search(search_id: int) -> None:
     s = leads.get_search(search_id)
     leads.set_search(search_id, status="queued")
     jobs.submit_task(f"Leads: {s['what']} in {s['area_name'] or s['place']}",
-                     lambda log: leads.run_search(search_id, log), link="/leads?sort=newest")
+                     lambda log: leads.run_search(search_id, log), link="/leads?sort=newest",
+                     on_stop=lambda: leads.set_search(search_id, status="stopped", error="Stopped before it started."))
+
+
+@app.get("/leads/db", response_class=HTMLResponse)
+def leads_db_page(request: Request, page: int = 1, msg: str = "", err: str = ""):
+    """Every lead, with filters. Shops without a website of their own unless another choice is made."""
+    leads.expire_old()
+    f, _ = _lead_filters(request.query_params)
+    f.setdefault("website_kind", "no_own")
+    rows, total = leads.find(f, limit=PER_PAGE, offset=(max(page, 1) - 1) * PER_PAGE)
+    return _page(request, "leads_db.html", "leads_db", rows=rows, total=total, page=max(page, 1),
+                 pages=max(1, -(-total // PER_PAGE)), f=f, qs=urlencode(f), facets=leads.facets(f.get("city", "")),
+                 group_qs=urlencode({k: v for k, v in f.items() if k != "grp"}), msg=msg, err=err,
+                 STATUSES=leads.STATUSES, WEBSITE_LABELS=leads.WEBSITE_LABELS)
+
+
+@app.post("/leads/open")
+def leads_open(grp: list[str] = Form([]), per: int = Form(100), city: str = Form("")):
+    """Add shops with a mobile number and no website from the open business list (openplaces.py)."""
+    if not (picked := [g for g in grp if g in openplaces.CATEGORIES]):
+        return RedirectResponse(f"/leads?err={_q('Pick at least one category.')}", status_code=303)
+    per = max(1, min(per, openplaces.MAX_PER_GROUP))
+    jobs.submit_task(f"Tamil Nadu shops: {len(picked)} categor{'y' if len(picked) == 1 else 'ies'}",
+                     lambda log: openplaces.collect(picked, per, log, city), link="/leads/db?sort=newest&phone=mobile")
+    return RedirectResponse("/leads?msg=collecting", status_code=303)
 
 
 @app.get("/leads", response_class=HTMLResponse)
-def leads_page(request: Request, page: int = 1, estimate: int = 0, msg: str = "", err: str = ""):
+def leads_page(request: Request, estimate: int = 0, msg: str = "", err: str = ""):
+    if _lead_filters(request.query_params)[1]:              # a link to a filtered list: that's the Lead DB
+        ask = dict(request.query_params)
+        return RedirectResponse("/leads/db?" + urlencode({"website_kind": "any", **ask}), status_code=303)
     expired_now = leads.expire_old()
-    f, qs = _lead_filters(request.query_params)
-    rows, total = leads.find(f, limit=PER_PAGE, offset=(max(page, 1) - 1) * PER_PAGE)
     est = leads.get_search(estimate) if estimate else None
-    return _page(request, "leads.html", "leads", rows=rows, total=total, page=max(page, 1),
-                 pages=max(1, -(-total // PER_PAGE)), f=f, qs=qs, facets=leads.facets(),
+    return _page(request, "leads.html", "leads", facets=leads.facets(), open_groups=openplaces.CATEGORIES,
                  searches=leads.recent_searches(), links=[r for r in scraper.recent_runs(20) if not r["saved"]][:5], usage=leads.usage(), est=est if est and est["status"] == "estimated" else None,
                  msg=msg, err=err, expired_now=expired_now, jobs=jobs.active(),
                  STATUSES=leads.STATUSES, WEBSITE_LABELS=leads.WEBSITE_LABELS)
@@ -156,7 +183,8 @@ def leads_search(what: str = Form(...), place: str = Form(...), mode: str = Form
 def _submit_run(run_id: int, label: str, url: str, show: bool) -> None:
     from urllib.parse import urlencode
     jobs.submit_task(label, lambda log: scraper.run_site(run_id, log, show=show),
-                     link="/leads?" + urlencode({"source": scraper.host_of(url), "sort": "newest"}))
+                     link="/leads?" + urlencode({"source": scraper.host_of(url), "sort": "newest"}),
+                     on_stop=lambda: scraper._set(run_id, status="stopped", error="Stopped before it started."))
 
 
 @app.post("/leads/link")
@@ -198,8 +226,8 @@ async def leads_import(file: UploadFile = File(...)):
     except (ValueError, csv.Error) as e:
         return RedirectResponse(f"/leads?err={_q(str(e))}#import", status_code=303)
     msg = (f"Imported {file.filename}: {out['added']} new, {out['merged']} already in the list"
-           + (f", {out['skipped']} rows without a name skipped" if out["skipped"] else ""))
-    return RedirectResponse(f"/leads?msg={_q(msg)}&sort=newest", status_code=303)
+           + (f", {out['skipped']} skipped: no name, or no phone or email" if out["skipped"] else ""))
+    return RedirectResponse(f"/leads/db?msg={_q(msg)}&sort=newest&website_kind=any", status_code=303)
 
 
 @app.post("/leads/notes")
@@ -208,9 +236,9 @@ def leads_notes(qs: str = Form("")):
     f, _ = _lead_filters(dict(parse_qsl(qs)))
     ids = leads.needing_notes(f, 20)
     if not ids:
-        return RedirectResponse(f"/leads?{qs}&msg={_q('Every lead in this view already has a talking point.')}", status_code=303)
-    jobs.submit_task(f"Talking points for {len(ids)} leads", lambda log: leads.write_notes(ids, log), link=f"/leads?{qs}")
-    return RedirectResponse(f"/leads?{qs}", status_code=303)
+        return RedirectResponse(f"/leads/db?{qs}&msg={_q('Every lead in this view already has a talking point.')}", status_code=303)
+    jobs.submit_task(f"Talking points for {len(ids)} leads", lambda log: leads.write_notes(ids, log), link=f"/leads/db?{qs}")
+    return RedirectResponse(f"/leads/db?{qs}", status_code=303)
 
 
 @app.get("/leads/export.csv")
@@ -243,7 +271,7 @@ def lead_page(request: Request, lead_id: str, saved: int = 0):
     lead, reviews, found = leads.get(lead_id)
     if lead is None:
         raise HTTPException(404, f"No lead '{lead_id}'")
-    return _page(request, "lead.html", "leads", lead=lead, reviews=reviews, found=found,
+    return _page(request, "lead.html", "leads_db", lead=lead, reviews=reviews, found=found,
                  why=json.loads(lead["score_why"]), sources=leads.sources(lead_id), hours=json.loads(lead["hours"]), calls=_calls_for_lead(lead),
                  STATUSES=leads.STATUSES, WEBSITE_LABELS=leads.WEBSITE_LABELS, saved=saved)
 
@@ -393,8 +421,34 @@ def audio_file(call_id: str):
 @app.get("/api/jobs")
 def api_jobs():
     return JSONResponse([{"id": j.id, "call_id": j.call_id, "kind": j.kind, "status": j.status,
-                          "last": j.log[-1] if j.log else "", "error": j.error, "link": j.link}
+                          "last": j.log[-1] if j.log else "", "error": j.error, "link": j.link, "stopping": j.stopping}
                          for j in jobs.active()])
+
+
+@app.get("/queue", response_class=HTMLResponse)
+def queue_page(request: Request):
+    return _page(request, "queue.html", "queue", now=time.time(), **jobs.overview())
+
+
+def _back(request: Request) -> RedirectResponse:
+    """To the page the button was on (its path only, never another website)."""
+    ref = urlparse(request.headers.get("referer", ""))
+    path = "/" + ref.path.lstrip("/\\") if ref.path else "/queue"
+    return RedirectResponse(path + (f"?{ref.query}" if ref.query else ""), status_code=303)
+
+
+@app.post("/jobs/stop")
+def stop_all_jobs(request: Request):
+    jobs.stop_all()
+    return _back(request)
+
+
+@app.post("/jobs/{job_id}/stop")
+def stop_job(request: Request, job_id: str):
+    if job_id not in jobs.JOBS:
+        raise HTTPException(404, "No such job")
+    jobs.stop(job_id)
+    return _back(request)
 
 
 # ---------------------------------------------------------------- upload

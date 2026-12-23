@@ -40,6 +40,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "serve":
         import uvicorn
 
+        from . import leads, scraper
+        leads.clear_stale()
+        scraper.clear_stale()
+
         uvicorn.run("calldoctor.web:app", host="127.0.0.1", port=args.port)
     return 0
 

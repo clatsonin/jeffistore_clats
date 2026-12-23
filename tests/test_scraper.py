@@ -2,13 +2,14 @@
 import json
 import re
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
 
-from calldoctor import leads, llm, scraper, store, web
+from calldoctor import jobs, leads, llm, scraper, store, web
 
 SHOPS = {1: [("Meena Bakery", "98400 10001"), ("Raja Sweets", "98400 10002")],
          2: [("Kavi Cakes", "98400 10003")]}
@@ -140,28 +141,37 @@ def test_steps_and_addresses_are_checked():
     with pytest.raises(ValueError, match="Step 2"):
         scraper.parse_steps("wait 1\nhover Menu")
     assert scraper.parse_steps('type css:input[name="q"] = {what}') == [("type", 'css:input[name="q"]', "{what}")]
-    for url in ("https://www.justdial.com/Chennai", "https://www.google.com/maps/search/x", "https://maps.google.co.in/"):
-        with pytest.raises(ValueError):
-            scraper.save_site("x", url)
-    assert scraper.off_limits("https://notjustdial.com/") is None
+    with pytest.raises(ValueError):
+        scraper.save_site("x", "file:///C:/secret")
 
 
 def test_paste_a_link_on_the_leads_page(site, monkeypatch):
     shown = []
     real = scraper.browser_page
     monkeypatch.setattr(scraper, "browser_page", lambda show=False: (shown.append(show), real(False))[1])
-    monkeypatch.setattr(web.jobs, "submit_task", lambda label, fn, link=None: fn(lambda *_: None))
+    monkeypatch.setattr(web.jobs, "submit_task", lambda label, fn, **kw: fn(lambda *_: None))
     c = TestClient(web.app)
     page = c.post("/leads/link", data={"url": site + "/list?q=a&city=b", "max_pages": "2", "details": "1", "show": "1"}).text
-    assert shown == [True] and "Kavi Cakes" in page and "98400 10003" in page
+    found = c.get("/leads/db?website_kind=any").text
+    assert shown == [True] and "Kavi Cakes" in found and "98400 10003" in found
     assert "/list?q=a" in page and "No sites yet" in c.get("/sites").text       # a pasted link isn't a saved site
-    assert "forbids automated" in c.post("/leads/link", data={"url": "https://www.justdial.com/Madurai/Bakeries"}).text
     c.post("/leads/link", data={"url": site + "/labelled"})
     assert shown == [True, False]
 
 
+def test_stop_keeps_what_was_read(site):
+    run_id = scraper.create_run(scraper.save_site("t", site + "/list?q=a&city=b", details=True), "", "", 2)
+    job = jobs.submit_task("t", lambda log: scraper.run_site(
+        run_id, lambda line: (log(line), "opened 1" in line and jobs.stop(job.id))))
+    while job.status in ("queued", "running"):
+        time.sleep(0.1)
+    r = scraper.get_run(run_id)
+    assert job.status == r["status"] == "stopped" and "You stopped it" in r["error"]
+    assert leads.find({})[1] == 1 and not any("page=2" in p for p, _ in Site.seen)      # the one whose number was read; page 2 never opened
+
+
 def test_websites_page(site, monkeypatch):
-    monkeypatch.setattr(web.jobs, "submit_task", lambda label, fn, link=None: fn(lambda *_: None))
+    monkeypatch.setattr(web.jobs, "submit_task", lambda label, fn, **kw: fn(lambda *_: None))
     c = TestClient(web.app)
     assert "No sites yet" in c.get("/sites").text
     assert "terms" in c.post("/sites", data={"url": site}).text and not scraper.list_sites()

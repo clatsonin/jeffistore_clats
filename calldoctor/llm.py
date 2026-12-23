@@ -34,12 +34,12 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from statistics import median
 
-import anthropic
-
+from . import jobs
 from .checklist import Checklist
 from .models import AudioMetrics, Call, CheckResult, Flag, JudgeOutput, SuggestOutput
 
@@ -121,18 +121,26 @@ customer.
 
 # ---------------------------------------------------------------- helpers
 
-_client: anthropic.Anthropic | None = None
+_client = None
 
 
-def client() -> anthropic.Anthropic:
+def client():
+    """The API client. The library is thousands of files and slow to load, so only when an API key is really used."""
     global _client
     if _client is None:
+        import anthropic
         _client = anthropic.Anthropic()
     return _client
 
 
 class AIUnavailable(RuntimeError):
     """The AI couldn't answer (not signed in, usage limit reached, timed out ...)."""
+
+
+def errors() -> tuple:
+    """What to catch around a Claude call. The library's own errors only exist once client() has loaded it."""
+    lib = sys.modules.get("anthropic")
+    return (AIUnavailable, lib.APIError) if lib else (AIUnavailable,)
 
 
 def claude_code_exe() -> str | None:
@@ -159,19 +167,26 @@ def _via_claude_code(kind: str, system: str, user: str, schema, effort: str):
     with tempfile.TemporaryDirectory() as tmp:
         sys_file = Path(tmp) / "system.txt"
         sys_file.write_text(system, encoding="utf-8")
+        p = subprocess.Popen(
+            [exe, "-p", "--output-format", "json", "--json-schema", json.dumps(schema.model_json_schema()),
+             "--system-prompt-file", str(sys_file), "--model", "opus", "--effort", effort,
+             "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+             "--disable-slash-commands", "--setting-sources", ""],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", env=env, cwd=tmp)
         try:
-            p = subprocess.run(
-                [exe, "-p", "--output-format", "json", "--json-schema", json.dumps(schema.model_json_schema()),
-                 "--system-prompt-file", str(sys_file), "--model", "opus", "--effort", effort,
-                 "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
-                 "--disable-slash-commands", "--setting-sources", ""],
-                input=user, capture_output=True, text=True, encoding="utf-8", env=env, cwd=tmp, timeout=900)
+            with p, jobs.waiting_for(p):            # the dashboard's Stop button can end it
+                try:
+                    stdout, stderr = p.communicate(user, timeout=900)
+                except BaseException:               # too long, or Ctrl+C: don't leave it running
+                    p.kill()
+                    raise
         except subprocess.TimeoutExpired:
             raise AIUnavailable(f"{kind}: Claude Code took longer than 15 minutes")
     try:
-        out = json.loads(p.stdout)
+        out = json.loads(stdout)
     except ValueError:
-        raise AIUnavailable(f"{kind}: Claude Code failed: {(p.stderr or p.stdout).strip()[:300]}")
+        raise AIUnavailable(f"{kind}: Claude Code failed: {(stderr or stdout).strip()[:300]}")
     if out.get("is_error") or out.get("structured_output") is None:
         raise AIUnavailable(f"{kind}: Claude Code: {str(out.get('result') or out.get('subtype'))[:300]}")
     return schema.model_validate(out["structured_output"])

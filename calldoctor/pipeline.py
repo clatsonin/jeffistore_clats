@@ -8,8 +8,6 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
-import anthropic
-
 from . import audio as audio_stage
 from . import llm, reactions as reactions_stage, store
 from .checklist import evaluate, load_plan, score
@@ -71,7 +69,7 @@ def analyze_folder(folder: str | Path, agent_prompt: str | None = None, log=prin
         warnings.append("No transcript, so this report covers timing only (slow replies, talking "
                         "over the customer, silences). Upload a transcript to get the AI judge, stages and reactions.")
         j = JudgeOutput(turns=[], flags=[], checks=[], summary="(audio only - timing analysis)")
-    except (anthropic.APIError, llm.AIUnavailable) as e:
+    except llm.errors() as e:
         # Degrade instead of failing: audio flags and rule checks still stand on their own.
         msg = getattr(e, "message", str(e))
         warnings.append(f"LLM judge unavailable, so this report has only audio flags and rule checks: {msg}")
@@ -88,7 +86,7 @@ def analyze_folder(folder: str | Path, agent_prompt: str | None = None, log=prin
         log(f"[{call.call_id}] writing fix suggestions ...")
         try:
             sug = llm.suggest(call, [f for f in flags if f.evidence_ok], checks, agent_prompt, goal=cl.goal)
-        except (anthropic.APIError, llm.AIUnavailable) as e:
+        except llm.errors() as e:
             warnings.append(f"Fix suggestions unavailable: {getattr(e, 'message', e)}")
 
     customer_ids = {t.id for t in call.turns if t.speaker == "customer"}

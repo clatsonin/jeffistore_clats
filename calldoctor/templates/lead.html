@@ -23,7 +23,7 @@
 {% endblock %}
 {% block body %}
 <div class="page-title">
-  <div><a href="/leads" class="muted" style="font-size:13px">← Leads</a>
+  <div><a href="/leads/db" class="muted" style="font-size:13px">← Lead DB</a>
     <h1>{{ lead.name }}</h1>
     <p>{{ lead.category }}{% if lead.area or lead.city %} · {{ [lead.area, lead.city, lead.state]|select|join(', ') }}{% endif %}{% if lead.pincode %} {{ lead.pincode }}{% endif %}</p></div>
   <span class="sc {{ 'hi' if lead.score >= 70 else ('mid' if lead.score >= 45 else 'lo') }}" style="margin-left:auto" title="Lead score for the website offer">{{ lead.score }}</span>

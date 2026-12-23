@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Queue · Call Doctor{% endblock %}
+{% macro ago(s) %}{% set s = s|int %}{{ s ~ ' s' if s < 60 else (s // 60) ~ ' min' if s < 3600 else (s // 3600) ~ ' h' }}{% endmacro %}
+{% macro stop(j) %}{% if j.stopping %}<span class="muted">Stopping…</span>{% else %}<form method="post" action="/jobs/{{ j.id }}/stop"><button class="btn small stop">Stop</button></form>{% endif %}{% endmacro %}
+{% block head %}<style>
+  .qhead { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; } .qhead form { margin-left: auto; }
+  .q { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); } .q:last-child { border-bottom: 0; }
+  .q .what { flex: 1; min-width: 0; } .q .muted { font-size: 13px; overflow-wrap: anywhere; } .q .side { margin-left: auto; flex: none; }
+  .pos { width: 24px; height: 24px; border-radius: 50%; background: var(--panel-3); display: grid; place-items: center; font-size: 12px; font-weight: 700; flex: none; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--faint); }
+  .dot.running { background: var(--accent); box-shadow: 0 0 0 4px var(--accent-bg); } .dot.done { background: var(--pass); } .dot.failed { background: var(--fail); } .dot.stopped { background: var(--medium); }
+</style>{% endblock %}
+{% block body %}
+<div id="live">
+<div class="qhead"><div><h1>Queue</h1><div class="muted">One job runs at a time; the others wait their turn.</div></div>
+  {% if running or waiting %}<form method="post" action="/jobs/stop"><button class="btn stop">Stop all</button></form>{% endif %}</div>
+<div class="panel"><h2>Running now</h2>
+  {% for j in running %}<div class="q"><span class="dot running"></span><div class="what"><b>{{ j.call_id }}</b><div class="muted">{{ j.log[-1] if j.log else 'Starting' }} · {{ ago(now - j.started) }}</div></div><div class="side">{{ stop(j) }}</div></div>
+  {% else %}<div class="muted">Nothing is running.</div>{% endfor %}</div>
+<div class="panel"><h2>Waiting{% if waiting %} ({{ waiting|length }}){% endif %}</h2>
+  {% for j in waiting %}<div class="q"><span class="pos">{{ loop.index }}</span><div class="what"><b>{{ j.call_id }}</b><div class="muted">Added {{ ago(now - j.created) }} ago</div></div><div class="side">{{ stop(j) }}</div></div>
+  {% else %}<div class="muted">Nothing is waiting.</div>{% endfor %}</div>
+<div class="panel"><h2>Ended</h2>
+  {% for j in ended %}<div class="q"><span class="dot {{ j.status }}"></span><div class="what"><b>{{ j.call_id }}</b> <span class="muted">{{ j.status|capitalize }} · {{ ago(now - (j.finished or j.created)) }} ago</span><div class="muted">{{ j.error or (j.log[-1] if j.log else '') }}</div></div>
+    {% if j.status == 'done' and (j.link or j.kind == 'analyse') %}<a class="side" href="{{ j.link or '/calls/' ~ j.call_id }}">Open →</a>{% endif %}</div>
+  {% else %}<div class="muted">Nothing yet since the dashboard was started.</div>{% endfor %}</div>
+</div>
+<script>
+  // Keep the lists current without reloading the page.
+  setInterval(async () => {
+    try {
+      const html = await (await fetch("/queue")).text();
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      for (const id of ["live", "queue-btn"]) document.getElementById(id).innerHTML = doc.getElementById(id).innerHTML;
+    } catch { /* the dashboard is restarting: try again next time */ }
+  }, 2000);
+</script>
+{% endblock %}

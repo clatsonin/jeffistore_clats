@@ -33,7 +33,7 @@ from urllib.parse import quote, urljoin, urlsplit
 
 from pydantic import BaseModel, Field
 
-from . import leads, places
+from . import jobs, leads, places
 
 AGENT = "LeadReader"
 USER_AGENT = f"Mozilla/5.0 (compatible; {AGENT}/1.0; automated)"
@@ -190,7 +190,9 @@ def do_steps(page, steps, what: str, place: str, after: Callable[[], None] = lam
     for action, target, value in steps:
         target, value = fill_in(target, what, place), fill_in(value, what, place)
         if action == "wait":
-            page.wait_for_timeout(min(float(target), 30) * 1000)
+            for _ in range(round(min(float(target), 30) * 2)):
+                jobs.check()
+                page.wait_for_timeout(500)
             continue
         if action == "press":
             page.keyboard.press(target)
@@ -462,7 +464,8 @@ class Visit:
     def pause(self, url: str) -> None:
         wait = max(DELAY, min(self.gate.delay(url), 30)) if self.last else 0
         if (left := self.last + wait - time.time()) > 0:
-            time.sleep(left)
+            jobs.sleep(left)
+        jobs.check()
         self.last = time.time()
 
     def after(self) -> None:
@@ -577,6 +580,13 @@ def _set(run_id: int, **f) -> None:
         con.execute(f"UPDATE site_runs SET {', '.join(k + ' = ?' for k in f)} WHERE id = ?", [*f.values(), run_id])
 
 
+def clear_stale() -> None:
+    """Searches that were waiting or running when the dashboard last closed never finished."""
+    with connect() as con:
+        con.execute("UPDATE site_runs SET status = 'stopped', error = 'The dashboard was closed before it finished.' "
+                    "WHERE status IN ('queued', 'running')")
+
+
 def _save(rows: list[dict], source: str, label: str, page_url: str) -> int:
     new = 0
     with connect() as con:
@@ -604,8 +614,6 @@ def _details(v: "Visit", row: dict) -> None:
 def run_site(run_id: int, log: Callable[[str], None] = print, show: bool = False) -> bool:
     """Open the site, do its steps, read each result page into Leads. What was read before a stop is kept.
     Returns whether any business was found."""
-    import anthropic
-
     from . import llm
 
     run = get_run(run_id)
@@ -613,10 +621,11 @@ def run_site(run_id: int, log: Callable[[str], None] = print, show: bool = False
     looking = " in ".join(x for x in (what, place) if x)
     source, label = host_of(site["url"]), looking or site["name"]
     pages, new, found, opened = 0, 0, set(), 0
+    bare = 0          # found, but with no way to reach them
     status, error = "done", ""
     _set(run_id, status="running", error="")
-    log(f"Opening {source}")
     try:
+        log(f"Opening {source}")                 # inside: Stop may already have been pressed
         with browser_page(show) as page:
             v = Visit(page, Gate())
             v.open(fill_in(site["url"], what, place, url=True))
@@ -643,6 +652,7 @@ def run_site(run_id: int, log: Callable[[str], None] = print, show: bool = False
                             log(f"{source}: opened {opened} business pages")
                 finally:                          # a stop halfway keeps what was read
                     new += _save(rows, source, label, page.url)
+                    bare += sum(not (r.get("phone") or r.get("email")) for r in fresh)
                 _set(run_id, pages=pages, found=len(found), new=new)
                 log(f"{source}: page {pages}, {len(found)} businesses, {new} new")
                 if pages < run["max_pages"] and not v.next(site["next_text"]):
@@ -651,11 +661,17 @@ def run_site(run_id: int, log: Callable[[str], None] = print, show: bool = False
             error = "Opened the site, but found no businesses on the page. " + (
                 "Check the steps, or add “wait 3” at the end." if site["saved"] else
                 "Paste the link of the page that shows the list, not the site’s front page.")
+        elif bare:
+            error = f"{bare} of {len(found)} had no phone or email, so they weren't added." + (
+                "" if site["details"] else " Try again with “Open each shop’s own page too”.")
+    except jobs.Stopped:
+        _set(run_id, status="stopped", error="You stopped it. What it had already read is kept.", pages=pages, found=len(found), new=new)
+        raise
     except Refused as e:
         status, error = "stopped", str(e)
     except StepError as e:
         status, error = "failed", str(e)
-    except (llm.AIUnavailable, anthropic.APIError) as e:
+    except llm.errors() as e:
         status, error = "failed", f"Claude couldn't read the page: {llm.why_unavailable(e)}"
     except Exception as e:
         if "has been closed" in str(e):

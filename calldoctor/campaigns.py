@@ -335,8 +335,6 @@ def _plan_from_draft(cid: str, d: PlanDraft) -> Checklist:
 
 def generate_plan(cid: str, use_ai: bool = True) -> tuple[Checklist, Optional[str]]:
     """Make plan.yaml from instruction.md. Claude first; the outline reader if Claude is unavailable."""
-    import anthropic
-
     from . import llm
 
     text = read_instruction(cid)
@@ -347,7 +345,7 @@ def generate_plan(cid: str, use_ai: bool = True) -> tuple[Checklist, Optional[st
     if use_ai:
         try:
             plan = _plan_from_draft(cid, llm._cached_parse("plan", PLAN_SYSTEM, text, PlanDraft, effort="high"))
-        except (anthropic.APIError, RuntimeError) as e:
+        except (*llm.errors(), RuntimeError) as e:
             warning = (f"Claude is unavailable ({llm.why_unavailable(e)}), so the plan was read from "
                        "the outline of instruction.md (numbered call flow, objections, rules).")
     if plan is None:

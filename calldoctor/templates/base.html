@@ -36,9 +36,9 @@
   .brand a { color: var(--ink); } .brand a:hover { text-decoration: none; }
   .brand svg { color: var(--muted); }
   .topbar { grid-row: 1; display: flex; align-items: center; gap: 16px; padding: 0 24px; background: var(--side); border-bottom: 1px solid var(--line); }
-  .search { flex: 0 1 640px; margin: 0 auto; display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; padding: 0 10px 0 14px; height: 42px; }
+  .search { min-width: 0; flex: 0 1 640px; margin: 0 auto; display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; padding: 0 10px 0 14px; height: 42px; }
   .search:focus-within { border-color: var(--accent); }
-  .search input { flex: 1; background: none; border: 0; outline: 0; color: var(--ink); font: inherit; }
+  .search input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--ink); font: inherit; }
   .search input::placeholder { color: var(--muted); }
   kbd { font: 600 12px "Outfit", system-ui; background: var(--panel-3); border: 1px solid var(--line-2); border-radius: 6px; padding: 1px 6px; color: var(--muted); }
   .who-am-i { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
@@ -90,6 +90,7 @@
   .btn.primary { background: var(--grad); border: 0; color: #fff; box-shadow: 0 6px 24px rgba(168,85,247,.25); }
   .btn.primary:hover { filter: brightness(1.1); }
   .btn.small { padding: 4px 10px; font-size: 13px; border-radius: 8px; }
+  .btn.stop { color: var(--high); border-color: rgba(249,112,102,.45); } .btn.stop:hover { border-color: var(--high); }
   .btn[disabled] { opacity: .5; cursor: default; }
   .warn { background: var(--medium-bg); border: 1px solid rgba(253,176,34,.3); color: #fec84b; border-radius: 12px; padding: 9px 14px; margin-top: 12px; font-size: 14px; }
   .note { background: var(--accent-bg); border: 1px solid rgba(167,139,250,.3); color: #d6caff; border-radius: 12px; padding: 9px 14px; font-size: 14px; }
@@ -98,7 +99,7 @@
   .empty { text-align: center; padding: 40px 20px; color: var(--muted); }
 
   @media (max-width: 900px) {
-    .shell { grid-template-columns: 1fr; }
+    .shell { grid-template-columns: minmax(0, 1fr); } .topbar { padding: 0 12px; gap: 10px; } .search kbd { display: none; } #queue-btn { flex: none; }
     .shell { grid-template-rows: 64px auto 1fr; }
     .brand { display: none; } nav.side { grid-row: 2; flex-direction: row; overflow-x: auto; padding: 8px; border-right: 0; border-bottom: 1px solid var(--line); }
     nav.side a { font-size: 14px; padding: 8px 12px; white-space: nowrap; }
@@ -118,6 +119,7 @@
   'kpi': '<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-6"/>',
   'bulb': '<path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V18h6v-1.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/>',
   'pin': '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/>',
+  'db': '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
   'globe': '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
   'list': '<path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/>',
 } %}
@@ -134,6 +136,7 @@
       <input id="q" name="q" placeholder="Search calls, words customers said..." value="{{ q|default('') }}" autocomplete="off">
       <kbd>Ctrl</kbd><kbd>K</kbd>
     </form>
+    <a class="btn small" id="queue-btn" href="/queue" title="See what's running and waiting, and stop it">Queue{% if jobs_pending() %} <span class="nav-badge">{{ jobs_pending() }}</span>{% endif %}</a>
     <div class="who-am-i"><span>Jeffi Stores · voice agent QA</span><span class="avatar">J</span></div>
   </header>
   <nav class="side">
@@ -154,7 +157,8 @@
     <a href="/upload" class="{{ 'on' if active == 'upload' }}">{{ icon('upload') }} Upload</a>
     <a href="/plan" class="{{ 'on' if active == 'plan' }}">{{ icon('list') }} Call plan</a>
     <div class="nav-sec">Outreach</div>
-    <a href="/leads" class="{{ 'on' if active == 'leads' }}">{{ icon('pin') }} Leads</a>
+    <a href="/leads" class="{{ 'on' if active == 'leads' }}">{{ icon('pin') }} Find leads</a>
+    <a href="/leads/db" class="{{ 'on' if active == 'leads_db' }}">{{ icon('db') }} Lead DB</a>
     <a href="/sites" class="{{ 'on' if active == 'sites' }}">{{ icon('globe') }} Websites</a>
     <div class="spacer"></div>
     <div class="foot">Reads calls only.<br>Never changes the agent.</div>

@@ -36,7 +36,7 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
 
-from . import places, store
+from . import jobs, places, store
 
 STATUSES = {"new": "New", "to_call": "To call", "called": "Called", "interested": "Interested",
             "not_interested": "Not interested", "do_not_call": "Do not call"}
@@ -44,6 +44,25 @@ SOCIAL = ("facebook.com", "fb.com", "instagram.com", "wa.me", "whatsapp.com", "j
           "linktr.ee", "business.site", "sulekha.com", "youtube.com", "x.com", "twitter.com", "g.page",
           "google.com", "goo.gl", "swiggy.com", "zomato.com")
 WEBSITE_LABELS = {"none": "No website", "social": "Only a social or listing page", "own": "Has a website"}
+# The team's shop categories. The first one whose words appear in the type (then in the name) wins.
+GROUPS = {
+    "Electronics & mobiles": "electronic mobile phone computer laptop appliance camera video_game telecom cctv",
+    "Beauty & salons": "beauty salon parlour parlor hair barber spa_ skin_care nail cosmetic makeup massage tattoo bridal",
+    "Clothing & textiles": "clothing textile fashion garment saree sari silk apparel boutique fabric tailor readymade lingerie sewing",
+    "Jewellery": "jewelry jewellery jeweller jeweler watch_store",
+    "Footwear & bags": "shoe footwear luggage leather bag_store",
+    "Bakery & sweets": "bakery sweet dessert cake ice_cream candy chocolat confection",
+    "Restaurants & cafes": "restaurant cafe coffee eatery tiffin biryani fast_food juice tea_ diner caterer",
+    "Grocery & supermarkets": "grocery supermarket convenience fruit vegetable butcher meat fish_market dairy organic produce specialty_food provision maligai",
+    "Medical & pharmacy": "pharmacy drugstore medical optician eyewear optical",
+    "Furniture & home": "furniture mattress home_goods kitchen home_decor curtain interior lighting home_improvement carpet",
+    "Hardware & building": "hardware building_supply paint plumbing tile electrical_supply timber lumber cement sanitary pipes",
+    "Vehicles & spares": "automotive auto_ car_ motorcycle bike tire tyre spare_part vehicle two_wheeler",
+    "Gifts, books & stationery": "gift book stationery toy florist flower art_supply print photo craft",
+    "Fitness & sports": "gym fitness sport yoga",
+}
+CONTACT = "(phone != '' OR email != '')"        # only businesses we can reach count as leads
+MOBILE = "substr(d10, 1, 1) IN ('6', '7', '8', '9')"
 SORTS = {"score": "score DESC, reviews_count DESC", "reviews": "reviews_count DESC", "rating": "rating DESC, reviews_count DESC",
          "newest": "first_seen DESC", "name": "name COLLATE NOCASE"}
 
@@ -52,6 +71,8 @@ CREATE TABLE IF NOT EXISTS leads (
     id            TEXT PRIMARY KEY,          -- Google place ID, or csv:/web:<phone or name>
     source        TEXT NOT NULL DEFAULT 'google',  -- where it was first found: google | csv | a site's host name
     name          TEXT NOT NULL DEFAULT '',
+    grp           TEXT NOT NULL DEFAULT '',  -- the team's category (GROUPS)
+    d10           TEXT NOT NULL DEFAULT '',  -- the phone's last 10 digits; mobiles start with 6-9
     category      TEXT NOT NULL DEFAULT '',  -- Google's main type, e.g. "Clothing store"
     types         TEXT NOT NULL DEFAULT '[]',
     address       TEXT NOT NULL DEFAULT '',
@@ -113,7 +134,22 @@ def connect():
     if "email" not in {r[1] for r in con.execute("PRAGMA table_info(leads)")}:      # lists made before other websites
         con.execute("ALTER TABLE leads ADD COLUMN email TEXT NOT NULL DEFAULT ''")
         con.execute("INSERT OR IGNORE INTO lead_sources SELECT id, source, maps_url, searched_as, '{}', fetched_at FROM leads")
+    if "grp" not in {r[1] for r in con.execute("PRAGMA table_info(leads)")}:
+        con.execute("ALTER TABLE leads ADD COLUMN grp TEXT NOT NULL DEFAULT ''")
+        con.execute("ALTER TABLE leads ADD COLUMN d10 TEXT NOT NULL DEFAULT ''")
+        for r in con.execute("SELECT id FROM leads").fetchall():
+            _index(con, r["id"])
     return con
+
+
+def group_of(category: str, name: str = "") -> str:
+    """The team's category for a business type such as "Clothing store"; the name decides when the type doesn't say."""
+    for text in (category, name):
+        text = re.sub(r"[^a-z0-9]+", "_", (text or "").lower())
+        for group, words in GROUPS.items():
+            if any(("_" + text + "_").find("_" + w) >= 0 for w in words.split()):
+                return group
+    return "Other"
 
 
 def _now() -> str:
@@ -201,6 +237,8 @@ def upsert(con, place: dict, searched_as: str, search_id: int | None = None) -> 
     lead, reviews = parse_place(place)
     now = _now()
     is_new = con.execute("SELECT 1 FROM leads WHERE id = ?", (lead["id"],)).fetchone() is None
+    if is_new and not lead["phone"]:
+        return False                         # can't be reached, so not a lead
     twin = _twin(con, lead["phone"]) if is_new else None
     cols = list(lead)
     con.execute(
@@ -257,7 +295,8 @@ def _twin(con, phone: str):
 
 
 def _index(con, lead_id: str) -> None:
-    row = con.execute("SELECT name, category, area, city, address, pincode FROM leads WHERE id = ?", (lead_id,)).fetchone()
+    row = con.execute("SELECT name, category, area, city, address, pincode, phone FROM leads WHERE id = ?", (lead_id,)).fetchone()
+    con.execute("UPDATE leads SET grp = ?, d10 = ? WHERE id = ?", (group_of(row["category"], row["name"]), digits(row["phone"]), lead_id))
     text = " ".join(r[0] or "" for r in con.execute("SELECT text FROM lead_reviews WHERE lead_id = ?", (lead_id,)))
     con.execute("DELETE FROM leads_fts WHERE lead_id = ?", (lead_id,))
     con.execute("INSERT INTO leads_fts VALUES (?,?,?,?,?)", (lead_id, row["name"], row["category"],
@@ -344,6 +383,7 @@ def run_search(search_id: int, log: Callable[[str], None] = print) -> None:
                 if usage()["left"] < 1:
                     raise _Stop("Stopped: this month's Google request limit is used up. "
                                 "Raise PLACES_MONTHLY_LIMIT in .env to go on.")
+                jobs.check()
                 page, token = places.search_page(text, rect, token)
                 requests += 1
                 got += len(page)
@@ -362,6 +402,10 @@ def run_search(search_id: int, log: Callable[[str], None] = print) -> None:
                 total += 4
             set_search(search_id, requests=requests, found=len(found), new=new)
             log(f"{s['what']} · square {total - len(todo)} of {total} · {len(found)} found, {new} new")
+    except jobs.Stopped:
+        set_search(search_id, status="stopped", error="You stopped it. What it had already found is kept.",
+                   requests=requests, found=len(found), new=new, finished_at=_now())
+        raise
     except _Stop as e:
         status, error = "stopped", str(e)
     except places.PlacesError as e:
@@ -374,6 +418,13 @@ def run_search(search_id: int, log: Callable[[str], None] = print) -> None:
 
 class _Stop(Exception):
     pass
+
+
+def clear_stale() -> None:
+    """Searches that were waiting or running when the dashboard last closed never finished."""
+    with connect() as con:
+        con.execute("UPDATE lead_searches SET status = 'stopped', error = 'The dashboard was closed before it finished.' "
+                    "WHERE status IN ('queued', 'running')")
 
 
 # ---------------------------------------------------------------- reading leads
@@ -408,15 +459,21 @@ def _fts(q: str) -> str:
 def _where(f: dict) -> tuple[str, list]:
     sql, args = ["1=1"], []
     if not f.get("expired"):
-        sql.append("expired = 0")
+        sql += ["expired = 0", CONTACT]
     if q := _fts(f.get("q", "")):
         sql.append("id IN (SELECT lead_id FROM leads_fts WHERE leads_fts MATCH ?)"); args.append(q)
     if f.get("source"):
         sql.append("id IN (SELECT lead_id FROM lead_sources WHERE source = ?)"); args.append(f["source"])
-    for col in ("city", "category", "status", "website_kind"):
+    for col in ("state", "city", "area", "grp", "category", "status"):
         if f.get(col):
             sql.append(f"{col} = ?"); args.append(f[col])
-    if f.get("phone"):
+    if f.get("website_kind") == "no_own":
+        sql.append("website_kind != 'own'")
+    elif f.get("website_kind") not in (None, "", "any"):
+        sql.append("website_kind = ?"); args.append(f["website_kind"])
+    if f.get("phone") == "mobile":
+        sql.append(f"length(d10) = 10 AND {MOBILE}")
+    elif f.get("phone"):
         sql.append("phone != ''")
     if f.get("open", True):
         sql.append("business_status IN ('', 'OPERATIONAL')")
@@ -437,17 +494,24 @@ def find(f: dict, limit: int = 50, offset: int = 0) -> tuple[list, int]:
     return rows, total
 
 
-def facets() -> dict:
+def facets(city: str = "") -> dict:
+    """Choices for the filters. With a city, the areas are only that city's."""
     with connect() as con:
-        q = lambda col: con.execute(f"SELECT {col}, COUNT(*) n FROM leads WHERE expired = 0 AND {col} != '' "
-                                    f"GROUP BY {col} ORDER BY n DESC LIMIT 60").fetchall()
-        st = con.execute("SELECT COUNT(*) total, SUM(phone != '') phone, SUM(website_kind != 'own') no_site, "
+        areas = con.execute(f"SELECT area, COUNT(*) n FROM leads WHERE expired = 0 AND {CONTACT} AND area != '' AND (? = '' OR city = ?) "
+                            "GROUP BY area ORDER BY n DESC LIMIT 200", (city, city)).fetchall()
+        groups = con.execute(f"SELECT grp, COUNT(*) n, SUM(website_kind != 'own' AND length(d10) = 10 AND {MOBILE}) ready "
+                             f"FROM leads WHERE expired = 0 AND {CONTACT} AND grp != '' GROUP BY grp ORDER BY grp = 'Other', ready DESC").fetchall()
+        q = lambda col: con.execute(f"SELECT {col}, COUNT(*) n FROM leads WHERE expired = 0 AND {CONTACT} AND {col} != '' "
+                                    f"GROUP BY {col} ORDER BY n DESC LIMIT 200").fetchall()
+        st = con.execute(f"SELECT COUNT(*) total, SUM(length(d10) = 10 AND {MOBILE}) mobile, SUM(phone != '') phone, SUM(website_kind != 'own') no_site, "
                          "SUM(phone != '' AND website_kind != 'own' AND business_status IN ('', 'OPERATIONAL') "
                          "AND status IN ('new', 'to_call')) ready, SUM(status NOT IN ('new', 'to_call')) contacted "
-                         "FROM leads WHERE expired = 0").fetchone()
+                         f"FROM leads WHERE expired = 0 AND {CONTACT}").fetchone()
+        hidden = con.execute(f"SELECT COUNT(*) FROM leads WHERE expired = 0 AND NOT {CONTACT}").fetchone()[0]
         expired = con.execute("SELECT COUNT(*) FROM leads WHERE expired = 1").fetchone()[0]
-        srcs = con.execute("SELECT source, COUNT(*) n FROM lead_sources GROUP BY source ORDER BY n DESC").fetchall()
-    return {"sources": srcs, "cities": q("city"), "categories": q("category"), "stats": dict(st), "expired": expired}
+        srcs = con.execute(f"SELECT source, COUNT(*) n FROM lead_sources WHERE lead_id IN (SELECT id FROM leads WHERE expired = 0 AND {CONTACT}) "
+                           "GROUP BY source ORDER BY n DESC").fetchall()
+    return {"areas": areas, "groups": groups, "states": q("state"), "sources": srcs, "cities": q("city"), "categories": q("category"), "stats": dict(st), "expired": expired, "hidden": hidden}
 
 
 def get(lead_id: str):
@@ -473,7 +537,7 @@ def update(lead_id: str, status: str | None = None, dnd_checked: bool | None = N
             con.execute(f"UPDATE leads SET {', '.join(k + ' = ?' for k in f)} WHERE id = ?", [*f.values(), lead_id])
 
 
-EXPORT_COLS = ["id", "source", "name", "phone_intl", "phone", "email", "category", "area", "city", "state", "pincode", "address",
+EXPORT_COLS = ["id", "source", "name", "phone_intl", "phone", "email", "grp", "category", "area", "city", "state", "pincode", "address",
                "website", "website_kind", "rating", "reviews_count", "score", "status", "dnd_checked",
                "ai_point", "maps_url"]
 
@@ -482,7 +546,7 @@ def export_csv(f: dict) -> str:
     rows, _ = find(f, limit=100_000)
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["lead_id" if c == "id" else c for c in EXPORT_COLS])
+    w.writerow([{"id": "lead_id", "grp": "category_group"}.get(c, c) for c in EXPORT_COLS])
     for r in rows:
         w.writerow([r[c] for c in EXPORT_COLS])
     return buf.getvalue()
@@ -579,7 +643,8 @@ def _fill(con, lead_id: str, data: dict) -> None:
 
 
 def add_business(con, phones: dict[str, str], data: dict, source: str, label: str, url: str = "") -> str:
-    """Save one business found outside Google: "added", "merged" (already a lead) or "skipped" (no name)."""
+    """Save one business found outside Google: "added", "merged" (already a lead) or "skipped"
+    (no name, or a new business with no phone or email)."""
     name = data.get("name", "")
     if not name:
         return "skipped"
@@ -601,6 +666,8 @@ def add_business(con, phones: dict[str, str], data: dict, source: str, label: st
             phones.setdefault(d, existing)
         _saw(con, existing, source, url, label, data)
         return "merged"
+    if not data.get("phone") and not data.get("email"):
+        return "skipped"
     lead = {"id": f"{'csv' if source == 'csv' else 'web'}:{slug}", "source": source, "name": name,
             **{f: data.get(f, "") for f in ROW_FIELDS}, "website_kind": website_kind(data.get("website", "")),
             "rating": _num(data.get("rating", "")), "reviews_count": _num(data.get("reviews_count", ""), int) or 0}

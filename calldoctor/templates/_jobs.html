@@ -1,21 +1,25 @@
 {# Running/finished analysis jobs. Polls /api/jobs and reloads the page when one finishes. #}
 <div class="panel jobs" id="jobs" {% if not jobs %}hidden{% endif %}>
-  <h2>Working on</h2>
+  <div class="jobs-head"><h2>Working on</h2><a href="/queue">See the queue</a>
+    {% if jobs_pending() > 1 %}<form method="post" action="/jobs/stop"><button class="btn small stop">Stop all</button></form>{% endif %}</div>
   <div id="job-rows">
   {% for j in jobs %}
     <div class="job"><span class="dot {{ j.status }}"></span><b>{{ j.call_id }}</b>
       <span class="muted">{{ j.error or (j.log[-1] if j.log else j.status) }}</span>
-      {% if j.status == 'done' and (j.link or j.kind != 'task') %}<a href="{{ j.link or '/calls/' ~ j.call_id }}" style="margin-left:auto">Open →</a>{% endif %}</div>
+      {% if j.status == 'done' and (j.link or j.kind != 'task') %}<a href="{{ j.link or '/calls/' ~ j.call_id }}" style="margin-left:auto">Open →</a>{% endif %}
+      {% if j.status in ('queued', 'running') %}<form method="post" action="/jobs/{{ j.id }}/stop"><button class="btn small stop" {{ 'disabled' if j.stopping }}>{{ 'Stopping…' if j.stopping else 'Stop' }}</button></form>{% endif %}</div>
   {% endfor %}
   </div>
 </div>
 <style>
   .job { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .job form { margin-left: auto; flex: none; } .job b { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .jobs-head { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; } .jobs-head h2 { margin: 0; } .jobs-head form { margin-left: auto; }
   .job:last-child { border-bottom: 0; }
   .job .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--faint); }
   .dot.running { background: var(--accent); box-shadow: 0 0 0 4px var(--accent-bg); animation: pulse 1.2s infinite; }
-  .dot.done { background: var(--pass); } .dot.failed { background: var(--fail); }
+  .dot.done { background: var(--pass); } .dot.failed { background: var(--fail); } .dot.stopped { background: var(--medium); }
   @keyframes pulse { 50% { opacity: .4; } }
 </style>
 <script>
@@ -28,7 +32,8 @@
     document.getElementById("job-rows").innerHTML = list.map((j) =>
       `<div class="job"><span class="dot ${j.status}"></span><b>${esc(j.call_id)}</b>
        <span class="muted">${esc(j.error || j.last || j.status)}</span>
-       ${j.status === "done" && (j.link || j.kind !== "task") ? `<a href="${esc(j.link || "/calls/" + j.call_id)}" style="margin-left:auto">Open →</a>` : ""}</div>`).join("");
+       ${j.status === "done" && (j.link || j.kind !== "task") ? `<a href="${esc(j.link || "/calls/" + j.call_id)}" style="margin-left:auto">Open →</a>` : ""}
+       ${j.status === "queued" || j.status === "running" ? `<form method="post" action="/jobs/${esc(j.id)}/stop"><button class="btn small stop" ${j.stopping ? "disabled" : ""}>${j.stopping ? "Stopping…" : "Stop"}</button></form>` : ""}</div>`).join("");
     const still = list.filter((j) => j.status === "queued" || j.status === "running").length;
     if (still < pending) return location.reload();   // a job finished: refresh the lists
     setTimeout(tick, 1500);

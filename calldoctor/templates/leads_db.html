@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Lead DB · Call Doctor{% endblock %}
+{% block head %}
+{% include "_leads_style.html" %}
+{% endblock %}
+{% macro opts(rows, key, cur) %}{% for r in rows %}<option value="{{ r[key] }}" {{ 'selected' if cur == r[key] }}>{{ r[key] }} ({{ r.n }})</option>{% endfor %}{% endmacro %}
+{% block body %}
+{% set st = facets.stats %}
+<div class="page-title"><div><h1>Lead DB</h1><p>Every shop you've collected. Shows shops without their own website unless you change the filter.</p></div>
+  <a class="btn primary" href="/leads" style="margin-left:auto">Find more leads</a></div>
+{% if err %}<div class="warn" style="margin:0 0 14px">{{ err }}</div>{% endif %}
+{% if msg %}<div class="note" style="margin-bottom:14px">{{ msg }}</div>{% endif %}
+
+<div class="tiles">
+  <div class="tile"><div class="lab">Leads</div><div class="val">{{ st.total or 0 }}</div><div class="sub">in the database</div></div>
+  <div class="tile"><div class="lab">With a mobile</div><div class="val">{{ st.mobile or 0 }}</div><div class="sub">{{ st.phone or 0 }} with any phone</div></div>
+  <div class="tile"><div class="lab">No website</div><div class="val">{{ st.no_site or 0 }}</div><div class="sub">none, or only a social page</div></div>
+  <div class="tile"><div class="lab">Ready to call</div><div class="val">{{ st.ready or 0 }}</div><div class="sub">phone, no website, not called yet</div></div>
+  <div class="tile"><div class="lab">Contacted</div><div class="val">{{ st.contacted or 0 }}</div><div class="sub">status past "To call"</div></div>
+</div>
+
+<div class="chips" aria-label="Category; the number is shops with a mobile and no website">
+  <a class="chip {{ 'on' if not f.grp }}" href="/leads/db?{{ group_qs }}">All</a>
+  {% for g in facets.groups %}<a class="chip {{ 'on' if f.grp == g.grp }}" href="/leads/db?{{ group_qs }}&grp={{ g.grp|urlencode }}" title="{{ g.n }} leads, {{ g.ready or 0 }} with a mobile and no website">{{ g.grp }} <span>{{ g.ready or 0 }}</span></a>{% endfor %}
+</div>
+
+<div class="panel">
+  <form class="filters" method="get" action="/leads/db">
+    {% if f.grp %}<input type="hidden" name="grp" value="{{ f.grp }}">{% endif %}
+    <label class="field grow">Search name, street or pincode<input type="text" name="q" value="{{ f.q }}" placeholder="Anna Nagar, 600017, silk…"></label>
+    <label class="field">City or town<select name="city" onchange="this.form.area.value='';this.form.submit()"><option value="">Any</option>{{ opts(facets.cities, 'city', f.city) }}</select></label>
+    <label class="field">Area<select name="area"><option value="">Any</option>{{ opts(facets.areas, 'area', f.area) }}</select></label>
+    <label class="field">Number<select name="phone">{% for k, v in [('', 'Any'), ('mobile', 'Has a mobile'), ('1', 'Has any phone')] %}<option value="{{ k }}" {{ 'selected' if (f.phone or '') == k }}>{{ v }}</option>{% endfor %}</select></label>
+    <label class="field">Website<select name="website_kind">{% for k, v in [('no_own', 'None of their own'), ('none', 'No website at all'), ('social', 'Only a social page'), ('own', 'Has a website'), ('any', 'Any')] %}<option value="{{ k }}" {{ 'selected' if f.website_kind == k }}>{{ v }}</option>{% endfor %}</select></label>
+    <label class="field">Status<select name="status"><option value="">Any</option>{% for k, v in STATUSES.items() %}<option value="{{ k }}" {{ 'selected' if f.status == k }}>{{ v }}</option>{% endfor %}</select></label>
+    <label class="field">Source<select name="source"><option value="">Any</option>{% for s in facets.sources %}<option value="{{ s.source }}" {{ 'selected' if f.source == s.source }}>{{ {'google': 'Google Maps', 'csv': 'Imported lists', 'overture': 'Overture Maps'}.get(s.source, s.source) }} ({{ s.n }})</option>{% endfor %}</select></label>
+    <label class="field">Sort<select name="sort">{% for k, v in [('score', 'Best leads'), ('newest', 'Newest'), ('name', 'Name'), ('reviews', 'Most reviews'), ('rating', 'Highest rated')] %}<option value="{{ k }}" {{ 'selected' if (f.sort or 'score') == k }}>{{ v }}</option>{% endfor %}</select></label>
+    {% for k in ['category', 'min_rating', 'min_reviews', 'state', 'expired'] if f[k] %}<input type="hidden" name="{{ k }}" value="{{ f[k] }}">{% endfor %}
+    <button class="btn">Apply</button><a class="btn" href="/leads/db">Clear</a>
+  </form>
+</div>
+
+<div class="panel">
+  <div class="tools">
+    <b>{{ total }} lead{{ 's' if total != 1 }}</b>{% if f.grp %} <span class="muted">in {{ f.grp }}</span>{% endif %}
+    {% if facets.hidden %}<span class="muted" style="font-size:13px">· {{ facets.hidden }} without a phone or email not shown</span>{% endif %}
+    <span style="flex:1"></span>
+    <form method="post" action="/leads/notes"><input type="hidden" name="qs" value="{{ qs }}">
+      <button class="btn small" title="Claude writes an opening line for the top 20 leads in this view. Uses your Claude Code plan.">Write talking points (top 20)</button></form>
+    <a class="btn small" href="/leads/export.csv?{{ qs }}">Export CSV</a>
+  </div>
+  {% if not rows %}
+    <div class="empty">{% if st.total %}No leads match these filters. <a href="/leads/db">Clear them</a>{% else %}No leads yet. <a href="/leads">Find some</a>{% endif %}</div>
+  {% else %}
+  <div class="scrollx"><table>
+    <thead><tr><th>Shop</th><th>Category</th><th>Area</th><th>City</th><th>Phone</th><th>Website</th><th>Status</th><th>Score</th></tr></thead>
+    <tbody>
+    {% for l in rows %}
+    <tr>
+      <td><a href="/leads/{{ l.id }}">{{ l.name }}</a>{% if l.rating %}<div class="lead-sub"><span class="stars">★ {{ l.rating }}</span> · {{ l.reviews_count }} reviews</div>{% endif %}
+        {% if l.ai_point %}<div class="lead-sub" style="color:#d6caff">“{{ l.ai_point|truncate(110) }}”</div>{% endif %}</td>
+      <td>{{ l.grp }}{% if l.category and l.category != l.grp %}<div class="lead-sub">{{ l.category }}</div>{% endif %}</td>
+      <td>{{ l.area or '–' }}</td><td>{{ l.city or '–' }}{% if l.pincode %}<div class="lead-sub">{{ l.pincode }}</div>{% endif %}</td>
+      <td style="white-space:nowrap">{% if l.phone %}<a href="tel:{{ l.phone_intl or l.phone }}">{{ l.phone }}</a>{% else %}<span class="muted">–</span>{% endif %}
+        {% if l.dnd_checked %}<div class="lead-sub">DND checked ✓</div>{% endif %}</td>
+      <td>{% if l.website_kind == 'none' %}<span class="web-none">No website</span>
+        {% elif l.website_kind == 'social' %}<a class="web-social" href="{{ l.website }}" target="_blank" rel="noopener noreferrer">Social page only</a>
+        {% else %}<a class="web-own" href="{{ l.website }}" target="_blank" rel="noopener noreferrer">{{ l.website|replace('https://', '')|replace('http://', '')|truncate(28) }}</a>{% endif %}</td>
+      <td>{{ STATUSES[l.status] }}</td>
+      <td><span class="sc {{ 'hi' if l.score >= 70 else ('mid' if l.score >= 45 else 'lo') }}">{{ l.score }}</span></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if pages > 1 %}
+  <div class="pager">
+    {% if page > 1 %}<a class="btn small" href="/leads/db?{{ qs }}&page={{ page - 1 }}">← Previous</a>{% endif %}
+    <span class="muted" style="padding:5px 8px">Page {{ page }} of {{ pages }}</span>
+    {% if page < pages %}<a class="btn small" href="/leads/db?{{ qs }}&page={{ page + 1 }}">Next →</a>{% endif %}
+  </div>
+  {% endif %}
+  {% endif %}
+  <div class="attrib">Sources: Google Maps; © Overture Maps Foundation and its contributors (overturemaps.org); websites and lists you added.
+    “No website” means the source lists none, so check quickly before you call.</div>
+</div>
+{% endblock %}

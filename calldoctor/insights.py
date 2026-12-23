@@ -327,7 +327,7 @@ def refresh(campaign: str, log=print) -> Stored:
 
 def sync_issues(campaign: str, reps: list[Report], plan: Checklist, log=print) -> Optional[str]:
     """Create issues for problems not tracked yet. Returns a note if Claude was unavailable."""
-    import anthropic
+    from . import llm
 
     rows = store.list_issues(campaign)
     tracked = {s for r in rows for s in json.loads(r["signatures"])} | store.dismissed(campaign)
@@ -349,7 +349,7 @@ def sync_issues(campaign: str, reps: list[Report], plan: Checklist, log=print) -
         log(f"[{campaign}] Claude grouped {len(cands)} problems: {len(grouped.issues)} new issue(s), "
             f"{len(grouped.additions)} added to existing ones")
         return None
-    except (anthropic.APIError, RuntimeError) as e:
+    except (*llm.errors(), RuntimeError) as e:
         n = _group_by_stage(campaign, cands, rows, names)
         log(f"[{campaign}] Claude unavailable; {len(cands)} problems grouped by stage into {n} issue(s)")
         from .llm import why_unavailable

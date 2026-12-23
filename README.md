@@ -117,7 +117,18 @@ off (the tests use this).
 
 ## Leads (outreach)
 
-The **Leads** tab finds businesses to call.
+**Find leads** collects businesses to call; **Lead DB** keeps them, with filters for
+category, city, area, mobile number and website. Only businesses with a
+phone number or email are kept. It opens on shops that have no
+website of their own (none at all, or only a Facebook-type page).
+
+* **Tamil Nadu shops without a website** (`openplaces.py`): pick categories and how
+  many new shops to add for each. They come from [Overture Maps](https://overturemaps.org),
+  a free business list that may be downloaded and used (credit is shown on the Lead DB
+  page). The first search reads the list once (about 4 minutes, needs `duckdb`) and keeps
+  the usable shops in `data/overture/` for 45 days. Kept: a Tamil Nadu address, a
+  mobile number, no website on any entry with that number, not a big chain. Numbers
+  aren't checked by calling, so some will be old.
 
 * **Google Maps search** (Places API, New): type what (*saree shops*) and where
   (any town or area in India). *Quick* gets up to 60 businesses in at most 3
@@ -137,6 +148,7 @@ The **Leads** tab finds businesses to call.
 * Filters, full-text search over names, areas and review text, CSV export, team
   status / "Do Not Disturb checked" / notes per lead, and **Write talking points**
   (Claude reads the reviews and writes an opening line for the call).
+* Categories come from `GROUPS` in `leads.py`: words in the business type, then in the name.
 * A call links to its lead when its `meta.json` has `"lead_id"` or the lead's
   phone number as `"phone"` or `"to"`.
 
@@ -151,8 +163,8 @@ choose City = {place}
 click Find
 ```
 
-For a single page, paste its link into **Get leads from a web page** on the Leads
-page. *Show the browser while it works* opens a visible window.
+For a single page, paste its link into **Get leads from a web page** on Find
+leads. *Show the browser while it works* opens a visible window.
 
 It opens the site in the installed Edge or Chrome, does the steps, reads each
 result page, follows *Next*, and can open each business's own page for hidden
@@ -161,9 +173,12 @@ otherwise Claude reads the text, and names or numbers not on the page are
 dropped. Leads are tagged with the site and matched by phone number, and a lead
 page shows what each source said.
 
+The **Queue** button at the top shows what's running and waiting, with **Stop** for one
+job and **Stop all**. A stopped search keeps what it had already read.
+
 It says it's automated, waits 2 s between pages (longer if `robots.txt` asks), and
-stops at a block or CAPTCHA. `robots.txt` page rules are not enforced. Check a site's terms before saving it. Justdial and
-Google Maps pages are refused (Maps has its own search on the Leads page).
+stops at a block or CAPTCHA. `robots.txt` page rules are not enforced. Check a site's terms before saving it. No site is
+refused by address. Google Maps has its own search on Find leads.
 
 Settings in `.env` (git ignores it):
 
