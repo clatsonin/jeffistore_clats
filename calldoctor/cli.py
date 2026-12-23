@@ -42,6 +42,7 @@ def main(argv: list[str] | None = None) -> int:
 
         from . import leads, scraper
         leads.clear_stale()
+        leads.remove_duplicates()
         scraper.clear_stale()
 
         uvicorn.run("calldoctor.web:app", host="127.0.0.1", port=args.port)

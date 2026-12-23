@@ -45,6 +45,7 @@
     <b>{{ total }} lead{{ 's' if total != 1 }}</b>{% if f.grp %} <span class="muted">in {{ f.grp }}</span>{% endif %}
     {% if facets.hidden %}<span class="muted" style="font-size:13px">· {{ facets.hidden }} without a phone or email not shown</span>{% endif %}
     <span style="flex:1"></span>
+    <form method="post" action="/leads/duplicates"><button class="btn small" title="Joins leads that have the same phone number">Remove duplicates</button></form>
     <form method="post" action="/leads/notes"><input type="hidden" name="qs" value="{{ qs }}">
       <button class="btn small" title="Claude writes an opening line for the top 20 leads in this view. Uses your Claude Code plan.">Write talking points (top 20)</button></form>
     <a class="btn small" href="/leads/export.csv?{{ qs }}">Export CSV</a>

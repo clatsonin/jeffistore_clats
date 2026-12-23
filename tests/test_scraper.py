@@ -80,8 +80,8 @@ def site(monkeypatch, tmp_path):
     srv.shutdown()
 
 
-def run(url, steps="", what="", place="", pages=5, **kw):
-    rid = scraper.create_run(scraper.save_site("Test", url, steps, **kw), what, place, pages)
+def run(url, steps="", what="", place="", most=50, minutes=10, **kw):
+    rid = scraper.create_run(scraper.save_site("Test", url, steps, **kw), what, place, most, minutes)
     try:
         scraper.run_site(rid, log=lambda *_: None)
     except RuntimeError:
@@ -102,6 +102,20 @@ def test_fixed_steps_search_pages_and_details(site):
     assert src["url"].endswith("/shop?id=20") and src["label"] == "bakeries & sweets in Madurai"
     assert run(site, steps, "bakeries & sweets", "Madurai", details=True)["new"] == 0
     assert leads.find({})[1] == 3
+
+
+def test_ends_at_the_leads_or_minutes_asked_for(site, monkeypatch):
+    url = site + "/list?q=a&city=b"
+    r = run(url, details=True, most=1)
+    assert (r["status"], r["new"]) == ("done", 1) and "1 new leads you asked for" in r["error"]
+    assert sum(p.startswith("/shop") for p, _ in Site.seen) == 1 and not any("page=2" in p for p, _ in Site.seen)
+    r = run(url, details=True, most=1)                      # again: the one we have doesn't count, so it goes on to a new one
+    assert r["new"] == 1 and leads.find({})[1] == 2
+    real, late = time.monotonic, []
+    monkeypatch.setattr(scraper.time, "monotonic", lambda: real() + (3600 if late else 0))
+    monkeypatch.setattr(scraper, "_details", lambda v, row: late.append(row))
+    r = run(url, details=True, minutes=5)
+    assert r["new"] == 0 and "5 minutes were up" in r["error"] and len(late) == 1 and r["pages"] == 1
 
 
 def test_labelled_pages_need_no_claude_and_sources_merge(site, monkeypatch):
@@ -151,7 +165,7 @@ def test_paste_a_link_on_the_leads_page(site, monkeypatch):
     monkeypatch.setattr(scraper, "browser_page", lambda show=False: (shown.append(show), real(False))[1])
     monkeypatch.setattr(web.jobs, "submit_task", lambda label, fn, **kw: fn(lambda *_: None))
     c = TestClient(web.app)
-    page = c.post("/leads/link", data={"url": site + "/list?q=a&city=b", "max_pages": "2", "details": "1", "show": "1"}).text
+    page = c.post("/leads/link", data={"url": site + "/list?q=a&city=b", "max_leads": "50", "max_minutes": "5", "details": "1", "show": "1"}).text
     found = c.get("/leads/db?website_kind=any").text
     assert shown == [True] and "Kavi Cakes" in found and "98400 10003" in found
     assert "/list?q=a" in page and "No sites yet" in c.get("/sites").text       # a pasted link isn't a saved site
@@ -160,7 +174,7 @@ def test_paste_a_link_on_the_leads_page(site, monkeypatch):
 
 
 def test_stop_keeps_what_was_read(site):
-    run_id = scraper.create_run(scraper.save_site("t", site + "/list?q=a&city=b", details=True), "", "", 2)
+    run_id = scraper.create_run(scraper.save_site("t", site + "/list?q=a&city=b", details=True), "", "")
     job = jobs.submit_task("t", lambda log: scraper.run_site(
         run_id, lambda line: (log(line), "opened 1" in line and jobs.stop(job.id))))
     while job.status in ("queued", "running"):
@@ -178,7 +192,7 @@ def test_websites_page(site, monkeypatch):
     c.post("/sites", data={"url": site + "/labelled?q={what}", "name": "Silk list", "terms_ok": "1"})
     sid = scraper.list_sites()[0]["id"]
     assert "needs what" in c.post(f"/sites/{sid}/run", data={}).text
-    page = c.post(f"/sites/{sid}/run", data={"what": "silk", "max_pages": "1"}).text
+    page = c.post(f"/sites/{sid}/run", data={"what": "silk", "max_leads": "50"}).text
     assert "Silk list" in page and "Done" in page
     assert "Silk 1" in c.get("/leads?source=127.0.0.1").text
     assert "1 Main Rd" in c.get("/leads/web:9840020001").text

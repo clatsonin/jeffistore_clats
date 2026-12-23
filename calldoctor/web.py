@@ -188,9 +188,9 @@ def _submit_run(run_id: int, label: str, url: str, show: bool) -> None:
 
 
 @app.post("/leads/link")
-def leads_link(url: str = Form(...), max_pages: int = Form(1), details: str = Form(None), show: str = Form(None)):
+def leads_link(url: str = Form(...), max_leads: int = Form(50), max_minutes: int = Form(10), details: str = Form(None), show: str = Form(None)):
     try:
-        run_id = scraper.add_link(url, details is not None, max_pages)
+        run_id = scraper.add_link(url, details is not None, max_leads, max_minutes)
     except ValueError as e:
         return RedirectResponse(f"/leads?err={_q(str(e))}", status_code=303)
     site = scraper.get_site(scraper.get_run(run_id)["site_id"])
@@ -241,6 +241,14 @@ def leads_notes(qs: str = Form("")):
     return RedirectResponse(f"/leads/db?{qs}", status_code=303)
 
 
+@app.post("/leads/duplicates")
+def leads_duplicates():
+    n = leads.remove_duplicates()
+    msg = (f"Removed {n} duplicate{'s' if n != 1 else ''}. Their details were added to the lead that stays." if n
+           else "No duplicates: every phone number is on one lead only.")
+    return RedirectResponse(f"/leads/db?msg={_q(msg)}", status_code=303)
+
+
 @app.get("/leads/export.csv")
 def leads_export(request: Request):
     f, _ = _lead_filters(request.query_params)
@@ -287,8 +295,7 @@ def lead_update(lead_id: str, status: str = Form(None), dnd_checked: str = Form(
 @app.get("/sites", response_class=HTMLResponse)
 def sites_page(request: Request, edit: int = 0, msg: str = "", err: str = ""):
     return _page(request, "sites.html", "sites", sites=scraper.list_sites(), runs=scraper.recent_runs(),
-                 site=scraper.get_site(edit) if edit else None, msg=msg, err=err, jobs=jobs.active(),
-                 max_pages=scraper.MAX_PAGES)
+                 site=scraper.get_site(edit) if edit else None, msg=msg, err=err, jobs=jobs.active())
 
 
 @app.post("/sites")
@@ -305,13 +312,13 @@ def site_save(name: str = Form(""), url: str = Form(...), steps: str = Form(""),
 
 
 @app.post("/sites/{site_id}/run")
-def site_run(site_id: int, what: str = Form(""), place: str = Form(""), max_pages: int = Form(3),
+def site_run(site_id: int, what: str = Form(""), place: str = Form(""), max_leads: int = Form(50), max_minutes: int = Form(10),
              show: str = Form(None)):
     site = scraper.get_site(site_id)
     if site is None:
         raise HTTPException(404, "No such site")
     try:
-        run_id = scraper.create_run(site_id, what, place, max_pages)
+        run_id = scraper.create_run(site_id, what, place, max_leads, max_minutes)
     except ValueError as e:
         return RedirectResponse(f"/sites?err={_q(str(e))}", status_code=303)
     _submit_run(run_id, f"{site['name']}: {' in '.join(x for x in (what, place) if x) or 'all'}", site["url"], show is not None)

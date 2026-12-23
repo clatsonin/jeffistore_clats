@@ -224,3 +224,23 @@ def test_leads_pages(google, tmp_path):
         con.execute("INSERT INTO calls VALUES ('c1','website_proposal',?, 'r.json', 80, 0, 60, '2026-12-01', '2026-12-01')",
                     (str(folder),))
     assert 'href="/calls/c1"' in client.get("/leads/P1").text
+
+
+def test_duplicates_are_joined_by_phone_number(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "DB_PATH", tmp_path / "db.sqlite")
+    leads.import_csv("Name,Phone,City,Email\nSelvam Stores,0452-2345601 / 98421 00001,Madurai,\n"
+                     "Kumar,98400 00001,Salem,\nKumar,98400 00002,Salem,\n", "a.csv")
+    assert leads.import_csv("Name,Phone\nSelvam,0452 2345601\n", "b.csv")["merged"] == 1          # its second number
+    with leads.connect() as con:                                        # one saved twice before numbers were compared
+        for i, status, notes in (("x1", "new", "opens at 10"), ("x2", "interested", "Owner: Selvi")):
+            con.execute("INSERT INTO leads (id, source, name, phone, area, status, notes, first_seen, fetched_at, updated_at) "
+                        "VALUES (?, 'x', 'Selvam', ?, 'Anna Nagar', ?, ?, '2026-01-01', '', '')",
+                        (i, "+91 98421 00001" if i == "x1" else "04522345601", status, notes))
+            leads._index(con, i)
+    client = TestClient(web.app)
+    assert "Removed 2 duplicates" in client.post("/leads/duplicates").text
+    lead = leads.get("x2")[0]                                           # the one the team worked on stays
+    assert lead["status"] == "interested" and "Owner: Selvi" in lead["notes"] and "opens at 10" in lead["notes"]
+    assert lead["city"] == "Madurai" and [s["source"] for s in leads.sources("x2")] == ["csv"]
+    assert {r["phone"] for r in leads.find({"q": "kumar"})[0]} == {"98400 00001", "98400 00002"}     # same name, other number: kept
+    assert leads.find({})[1] == 3 and "No duplicates" in client.post("/leads/duplicates").text

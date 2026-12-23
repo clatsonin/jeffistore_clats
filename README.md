@@ -173,6 +173,13 @@ otherwise Claude reads the text, and names or numbers not on the page are
 dropped. Leads are tagged with the site and matched by phone number, and a lead
 page shows what each source said.
 
+You say how many new **leads** you want and for how many **minutes** it may run;
+whichever comes first ends it. Every page Claude reads uses your Claude Code plan.
+
+**Remove duplicates** on the Lead DB joins leads with the same phone number (it also
+runs after each Google search and when the dashboard starts). The same name with another
+number is kept, as it may be another branch.
+
 The **Queue** button at the top shows what's running and waiting, with **Stop** for one
 job and **Stop all**. A stopped search keeps what it had already read.
 

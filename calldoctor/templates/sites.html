@@ -11,7 +11,7 @@
   .site { border-bottom: 1px solid var(--line); padding: 14px 0; } .site:last-child { border-bottom: 0; padding-bottom: 0; }
   .site .head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
   .site .head .muted { font-size: 13px; overflow-wrap: anywhere; }
-  .run { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; } .run input[type=text] { flex: 1 1 130px; } .run input[type=number] { width: 78px; }
+  .run { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; } .run input[type=text] { flex: 1 1 130px; } .run input[type=number] { width: 78px; } .run .field { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
   .row { display: flex; gap: 8px; margin-top: 8px; }
   .st-done { color: var(--pass); } .st-failed, .st-stopped { color: var(--high); } .st-running, .st-queued { color: var(--accent); }
   .help { font-size: 13px; color: var(--muted); }
@@ -34,7 +34,8 @@
       <form class="run" method="post" action="/sites/{{ s.id }}/run">
         <input type="text" name="what" aria-label="What" placeholder="What, e.g. bakeries" {{ 'required' if '{what}' in uses }}>
         <input type="text" name="place" aria-label="Where" placeholder="Where, e.g. Madurai" {{ 'required' if '{place}' in uses }}>
-        <input type="number" name="max_pages" aria-label="Pages" title="Result pages to read" value="3" min="1" max="{{ max_pages }}">
+        <label class="field">Leads<input type="number" name="max_leads" value="50" min="1" max="1000" title="Stop after this many new leads"></label>
+        <label class="field">Minutes<input type="number" name="max_minutes" value="10" min="1" max="120" title="Stop after this long, even with fewer leads"></label>
         <button class="btn primary">Fetch</button>
         <label class="chk" style="margin:0;flex-basis:100%"><input type="checkbox" name="show" value="1" checked> Show the browser while it works</label>
       </form>

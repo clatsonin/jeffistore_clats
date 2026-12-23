@@ -38,8 +38,8 @@ from . import jobs, leads, places
 AGENT = "LeadReader"
 USER_AGENT = f"Mozilla/5.0 (compatible; {AGENT}/1.0; automated)"
 DELAY = 2.0              # seconds between page loads (longer if robots.txt asks)
-MAX_PAGES = 20           # result pages per run
-MAX_DETAILS = 40         # single-business pages opened per run
+MAX_LEADS = 1000         # most new leads one run may ask for
+MAX_MINUTES = 120        # longest one run may take
 CHUNK = 30_000           # characters of page text per Claude request
 MAX_CHUNKS = 3
 
@@ -51,7 +51,8 @@ CREATE TABLE IF NOT EXISTS sites (
 );
 CREATE TABLE IF NOT EXISTS site_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT, site_id INTEGER NOT NULL, what TEXT NOT NULL, place TEXT NOT NULL,
-    max_pages INTEGER NOT NULL, status TEXT NOT NULL,        -- queued | running | done | stopped | failed
+    max_leads INTEGER NOT NULL DEFAULT 50, max_minutes INTEGER NOT NULL DEFAULT 10,      -- whichever comes first ends it
+    status TEXT NOT NULL,        -- queued | running | done | stopped | failed
     pages INTEGER NOT NULL DEFAULT 0, found INTEGER NOT NULL DEFAULT 0, new INTEGER NOT NULL DEFAULT 0,
     error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
 );
@@ -71,6 +72,10 @@ def connect():
     con.executescript(SCHEMA)
     if "saved" not in {r[1] for r in con.execute("PRAGMA table_info(sites)")}:
         con.execute("ALTER TABLE sites ADD COLUMN saved INTEGER NOT NULL DEFAULT 1")
+    if "max_pages" in {r[1] for r in con.execute("PRAGMA table_info(site_runs)")}:          # runs used to be limited by pages
+        con.execute("ALTER TABLE site_runs DROP COLUMN max_pages")
+        con.execute("ALTER TABLE site_runs ADD COLUMN max_leads INTEGER NOT NULL DEFAULT 50")
+        con.execute("ALTER TABLE site_runs ADD COLUMN max_minutes INTEGER NOT NULL DEFAULT 10")
     return con
 
 
@@ -527,13 +532,13 @@ def save_site(name: str, url: str, steps: str = "", next_text: str = "", details
                            (*row, _now())).lastrowid
 
 
-def add_link(url: str, details: bool = False, max_pages: int = 1) -> int:
+def add_link(url: str, details: bool = False, max_leads: int = 50, max_minutes: int = 10) -> int:
     """A link pasted on the Leads page: read that page (and the next ones) as it is. Returns the run id."""
     url = url.strip().replace("{", "%7B").replace("}", "%7D")          # not a saved site: nothing to fill in
     site_id = save_site("", url, details=details)
     with connect() as con:
         con.execute("UPDATE sites SET saved = 0 WHERE id = ?", (site_id,))
-    return create_run(site_id, "", "", max_pages)
+    return create_run(site_id, "", "", max_leads, max_minutes)
 
 
 def get_site(site_id: int):
@@ -553,15 +558,16 @@ def delete_site(site_id: int) -> None:
         con.execute("DELETE FROM site_runs WHERE site_id = ?", (site_id,))
 
 
-def create_run(site_id: int, what: str, place: str, max_pages: int) -> int:
+def create_run(site_id: int, what: str, place: str, max_leads: int = 50, max_minutes: int = 10) -> int:
     site = get_site(site_id)
     uses = site["url"] + site["steps"]
     for key, val, label in (("{what}", what, "what to search for"), ("{place}", place, "where")):
         if key in uses and not val.strip():
             raise ValueError(f"{site['name']} needs {label}.")
     with connect() as con:
-        return con.execute("INSERT INTO site_runs (site_id, what, place, max_pages, status, created_at) VALUES (?,?,?,?,'queued',?)",
-                           (site_id, what.strip(), place.strip(), max(1, min(max_pages, MAX_PAGES)), _now())).lastrowid
+        return con.execute("INSERT INTO site_runs (site_id, what, place, max_leads, max_minutes, status, created_at) VALUES (?,?,?,?,?,'queued',?)",
+                           (site_id, what.strip(), place.strip(), max(1, min(max_leads, MAX_LEADS)),
+                            max(1, min(max_minutes, MAX_MINUTES)), _now())).lastrowid
 
 
 def get_run(run_id: int):
@@ -587,11 +593,14 @@ def clear_stale() -> None:
                     "WHERE status IN ('queued', 'running')")
 
 
-def _save(rows: list[dict], source: str, label: str, page_url: str) -> int:
+def _save(rows: list[dict], source: str, label: str, page_url: str, most: int) -> int:
+    """Save businesses until `most` new leads were added. Returns how many were new."""
     new = 0
     with connect() as con:
         phones = leads.phone_index(con)
         for r in rows:
+            if new >= most:
+                break
             data = {k: v for k, v in r.items() if v and not k.startswith("_")}
             new += leads.add_business(con, phones, data, source, label, r.get("_url") or page_url) == "added"
     return new
@@ -622,6 +631,14 @@ def run_site(run_id: int, log: Callable[[str], None] = print, show: bool = False
     source, label = host_of(site["url"]), looking or site["name"]
     pages, new, found, opened = 0, 0, set(), 0
     bare = 0          # found, but with no way to reach them
+    end = time.monotonic() + run["max_minutes"] * 60
+
+    def full() -> str:
+        """Why this run should end now, or ""."""
+        if new >= run["max_leads"]:
+            return f"Got the {run['max_leads']} new leads you asked for."
+        return f"The {run['max_minutes']} minutes were up." if time.monotonic() >= end else ""
+
     status, error = "done", ""
     _set(run_id, status="running", error="")
     try:
@@ -632,35 +649,38 @@ def run_site(run_id: int, log: Callable[[str], None] = print, show: bool = False
             check_arrived(page, source)
             do_steps(page, parse_steps(site["steps"]), what, place, v.after)
             v.after()
-            before = None
-            while pages < run["max_pages"]:
+            read = set()
+            while not full():
                 rows, text = read_page(page, looking)
-                if text == before:                # "Next" changed nothing: that was the last page
+                if text in read:                  # "Next" changed nothing, or went round: that was the last page
                     break
-                before = text
+                read.add(text)
                 pages += 1
                 key = lambda r: _squash(r["name"] + r.get("phone", ""))
                 fresh = [r for r in rows if key(r) not in found]
                 found |= {key(r) for r in rows}
                 try:
                     for r in fresh if site["details"] else []:
-                        if opened >= MAX_DETAILS:
+                        if full():
                             break
                         if same_site(host_of(r["_url"]), source) and r["_url"] != page.url:
                             opened += 1
                             _details(v, r)
-                            log(f"{source}: opened {opened} business pages")
+                            new += _save([r], source, label, page.url, run["max_leads"] - new)
+                            log(f"{source}: opened {opened} business pages, {new} new")
                 finally:                          # a stop halfway keeps what was read
-                    new += _save(rows, source, label, page.url)
-                    bare += sum(not (r.get("phone") or r.get("email")) for r in fresh)
+                    new += _save(rows, source, label, page.url, run["max_leads"] - new)
+                    bare += 0 if full() else sum(not (r.get("phone") or r.get("email")) for r in fresh)
                 _set(run_id, pages=pages, found=len(found), new=new)
                 log(f"{source}: page {pages}, {len(found)} businesses, {new} new")
-                if pages < run["max_pages"] and not v.next(site["next_text"]):
+                if full() or not fresh or not v.next(site["next_text"]):
                     break
         if not found:
             error = "Opened the site, but found no businesses on the page. " + (
                 "Check the steps, or add “wait 3” at the end." if site["saved"] else
                 "Paste the link of the page that shows the list, not the site’s front page.")
+        elif full():
+            error = full() + " Run it again for more."
         elif bare:
             error = f"{bare} of {len(found)} had no phone or email, so they weren't added." + (
                 "" if site["details"] else " Try again with “Open each shop’s own page too”.")

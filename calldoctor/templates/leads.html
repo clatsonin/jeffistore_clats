@@ -45,14 +45,15 @@
   <h2>Get leads from a web page</h2>
   <form class="linkrow" method="post" action="/leads/link">
     <input type="text" name="url" aria-label="Web page link" placeholder="Paste the link of a page that lists businesses, or one shop’s website" required>
-    <label class="field">Pages<input type="number" name="max_pages" value="1" min="1" max="20" title="How many result pages to read"></label>
+    <label class="field">Leads<input type="number" name="max_leads" value="50" min="1" max="1000" title="Stop after this many new leads"></label>
+    <label class="field">Minutes<input type="number" name="max_minutes" value="10" min="1" max="120" title="Stop after this long, even with fewer leads"></label>
     <button class="btn primary">Get leads</button>
     <div class="opts">
       <label class="chk"><input type="checkbox" name="show" value="1" checked> Show the browser while it works</label>
       <label class="chk"><input type="checkbox" name="details" value="1"> Open each shop’s own page too (slower, finds hidden phone numbers)</label>
     </div>
   </form>
-  <div class="lead-sub">Use pages whose terms allow collecting their listings. To search a site with fixed steps, save it under <a href="/sites">Websites</a>.</div>
+  <div class="lead-sub">It goes through the pages until it has that many new leads or the minutes are up. Use pages whose terms allow collecting their listings. To search a site with fixed steps, save it under <a href="/sites">Websites</a>.</div>
   {% if links %}
   <table class="srch" style="margin-top:10px"><thead><tr><th>Page</th><th>Status</th><th>Pages</th><th>Found</th><th>New</th></tr></thead><tbody>
     {% for r in links %}<tr><td><a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.url|replace('https://', '')|truncate(60) }}</a></td>

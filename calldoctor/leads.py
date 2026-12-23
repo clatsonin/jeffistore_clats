@@ -411,6 +411,7 @@ def run_search(search_id: int, log: Callable[[str], None] = print) -> None:
     except places.PlacesError as e:
         status, error = "failed", str(e)
     set_search(search_id, status=status, error=error, requests=requests, found=len(found), new=new, finished_at=_now())
+    remove_duplicates()                      # Google can list one shop twice
     log(error or f"Done: {len(found)} businesses, {new} new, {requests} Google requests")
     if status == "failed":
         raise RuntimeError(error)
@@ -622,8 +623,54 @@ def split_phones(text: str) -> list[str]:
 
 
 def phone_index(con) -> dict[str, str]:
-    """10-digit phone number -> lead id, for matching new rows to leads we have."""
-    return {digits(r["phone"]): r["id"] for r in con.execute("SELECT id, phone FROM leads WHERE phone != ''")}
+    """10-digit phone number (a lead's second numbers too) -> lead id, for matching new rows to leads we have."""
+    index = {}
+    for r in con.execute("SELECT lead_id, data FROM lead_sources WHERE data LIKE '%other_phones%'"):
+        for n in _numbers(json.loads(r["data"]).get("other_phones", "")):
+            index.setdefault(n, r["lead_id"])
+    return {**index, **{digits(r["phone"]): r["id"] for r in con.execute("SELECT id, phone FROM leads WHERE phone != ''")}}
+
+
+def _numbers(text: str) -> list[str]:
+    return [d for p in split_phones(text) if len(d := digits(p)) == 10]
+
+
+def remove_duplicates() -> int:
+    """Join leads that share a phone number into one. Returns how many extra ones were removed.
+    The number has to match: the same name with another number may be another branch. The lead the team has worked on
+    stays (then Google's, then the best scored), and gets the details, notes and sources of the others."""
+    with connect() as con:
+        second = {}
+        for r in con.execute("SELECT lead_id, data FROM lead_sources WHERE data LIKE '%other_phones%'"):
+            second.setdefault(r["lead_id"], []).extend(_numbers(json.loads(r["data"]).get("other_phones", "")))
+        rows = con.execute("SELECT * FROM leads WHERE expired = 0 AND phone != '' ORDER BY status IN ('new', 'to_call'), "
+                           "status = 'new', notes = '', source != 'google', score DESC, first_seen, id").fetchall()
+        rank, owner, removed = {r["id"]: i for i, r in enumerate(rows)}, {}, 0
+        for r in rows:
+            nums = {n for n in [digits(r["phone"]), *second.get(r["id"], [])] if len(n) == 10}
+            same = sorted({owner[n] for n in nums if n in owner}, key=rank.get)      # two, when r's numbers link them
+            keep, extra = (same or [r["id"]])[0], same[1:] + ([r["id"]] if same else [])
+            for i in extra:
+                _join(con, keep, con.execute("SELECT * FROM leads WHERE id = ?", (i,)).fetchone())
+                owner = {n: keep if o == i else o for n, o in owner.items()}
+            removed += len(extra)
+            owner.update(dict.fromkeys(nums, keep))
+    return removed
+
+
+def _join(con, keep: str, extra) -> None:
+    _fill(con, keep, {**{f: extra[f] for f in ROW_FIELDS}, "rating": str(extra["rating"] or ""),
+                      "reviews_count": str(extra["reviews_count"])})
+    con.execute("UPDATE leads SET dnd_checked = MAX(dnd_checked, ?), notes = TRIM(notes || char(10) || ?, char(10)), "
+                "first_seen = MIN(first_seen, ?) WHERE id = ?", (extra["dnd_checked"], extra["notes"], extra["first_seen"], keep))
+    if not con.execute("SELECT 1 FROM lead_reviews WHERE lead_id = ?", (keep,)).fetchone():
+        con.execute("UPDATE lead_reviews SET lead_id = ? WHERE lead_id = ?", (keep, extra["id"]))
+    for table in ("lead_sources", "lead_found"):
+        con.execute(f"UPDATE OR IGNORE {table} SET lead_id = ? WHERE lead_id = ?", (keep, extra["id"]))
+    for table in ("lead_sources", "lead_found", "lead_reviews", "leads_fts"):
+        con.execute(f"DELETE FROM {table} WHERE lead_id = ?", (extra["id"],))
+    con.execute("DELETE FROM leads WHERE id = ?", (extra["id"],))
+    _index(con, keep)
 
 
 def _fill(con, lead_id: str, data: dict) -> None:
@@ -653,7 +700,8 @@ def add_business(con, phones: dict[str, str], data: dict, source: str, label: st
     d = digits(data.get("phone", ""))
     by_name = re.sub(r"\W+", "-", " ".join([name, data.get("area", ""), data.get("city", "")]).lower()).strip("-")
     slug = d if len(d) == 10 else by_name
-    existing = phones.get(d) if len(d) == 10 else None
+    mine = _numbers(data.get("phone", "") + "," + data.get("other_phones", ""))
+    existing = next((phones[n] for n in mine if n in phones), None)
     if existing is None:
         row = con.execute("SELECT id FROM leads WHERE id IN (?, ?)", (f"csv:{slug}", f"web:{slug}")).fetchone()
         if row is None:                      # seen before without its phone number
@@ -663,7 +711,14 @@ def add_business(con, phones: dict[str, str], data: dict, source: str, label: st
     if existing:
         _fill(con, existing, data)
         if len(d) == 10:
-            phones.setdefault(d, existing)
+            for n in mine:
+                phones.setdefault(n, existing)
+        before = con.execute("SELECT data FROM lead_sources WHERE lead_id = ? AND source = ?", (existing, source)).fetchone()
+        old = json.loads(before["data"]) if before else {}
+        main = digits(con.execute("SELECT phone FROM leads WHERE id = ?", (existing,)).fetchone()["phone"])
+        every = ",".join(x.get(k, "") for x in (data, old) for k in ("phone", "other_phones"))
+        if others := [n for n in dict.fromkeys(_numbers(every)) if n != main]:        # never forget a second number
+            data = {**data, "other_phones": ", ".join(others)}
         _saw(con, existing, source, url, label, data)
         return "merged"
     if not data.get("phone") and not data.get("email"):
@@ -678,8 +733,8 @@ def add_business(con, phones: dict[str, str], data: dict, source: str, label: st
                 f"VALUES ({','.join('?' * len(c))}, ?, ?, ?, ?)", [lead[k] for k in c] + [label, now, now, now])
     _index(con, lead["id"])
     _saw(con, lead["id"], source, url, label, data)
-    if len(d) == 10:
-        phones[d] = lead["id"]
+    for n in mine:
+        phones.setdefault(n, lead["id"])
     return "added"
 
 
