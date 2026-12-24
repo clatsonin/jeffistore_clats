@@ -64,7 +64,7 @@ GROUPS = {
 CONTACT = "(phone != '' OR email != '')"        # only businesses we can reach count as leads
 MOBILE = "substr(d10, 1, 1) IN ('6', '7', '8', '9')"
 SORTS = {"score": "score DESC, reviews_count DESC", "reviews": "reviews_count DESC", "rating": "rating DESC, reviews_count DESC",
-         "newest": "first_seen DESC", "name": "name COLLATE NOCASE"}
+         "newest": "first_seen DESC", "name": "name COLLATE NOCASE", "sure": "sure DESC, score DESC"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS leads (
@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS leads (
     d10           TEXT NOT NULL DEFAULT '',  -- the phone's last 10 digits; mobiles start with 6-9
     whatsapp      TEXT NOT NULL DEFAULT '',  -- yes | no | ask (no photo shows: ask on the call); '' = not checked
     street        TEXT NOT NULL DEFAULT '',  -- read from the address (streets.py)
+    sure          INTEGER,                   -- 0-100: how sure Overture Maps is that the shop exists (openplaces.py)
     gmaps         TEXT NOT NULL DEFAULT '',  -- the Google Maps check: match | differs | missing | closed (gmaps.py)
     gmaps_id      TEXT NOT NULL DEFAULT '',  -- the place ID it matched, the one detail Google lets us keep
     gmaps_at      TEXT NOT NULL DEFAULT '',
@@ -144,6 +145,8 @@ def connect():
             con.execute(f"ALTER TABLE leads ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
         con.executemany("UPDATE leads SET street = ? WHERE id = ?",
                         [(streets.street_of(r["address"]), r["id"]) for r in con.execute("SELECT id, address FROM leads").fetchall()])
+    if "sure" not in {r[1] for r in con.execute("PRAGMA table_info(leads)")}:
+        con.execute("ALTER TABLE leads ADD COLUMN sure INTEGER")
     if "grp" not in {r[1] for r in con.execute("PRAGMA table_info(leads)")}:
         con.execute("ALTER TABLE leads ADD COLUMN grp TEXT NOT NULL DEFAULT ''")
         con.execute("ALTER TABLE leads ADD COLUMN d10 TEXT NOT NULL DEFAULT ''")
@@ -518,27 +521,30 @@ def find(f: dict, limit: int = 50, offset: int = 0) -> tuple[list, int]:
     return rows, total
 
 
-def facets(city: str = "", area: str = "") -> dict:
-    """Choices for the filters. With a city, the areas are only that city's; the streets follow both."""
+def facets(f: dict | None = None) -> dict:
+    """Choices for the filters. Each number is what you'd get by picking it together with the other filters set."""
+    f = f or {}
+
+    def count(col, *leave_out, order="n DESC"):
+        where, args = _where({k: v for k, v in f.items() if k not in (col, *leave_out)})
+        return con.execute(f"SELECT {col}, COUNT(*) n FROM leads WHERE {where} AND {col} != '' GROUP BY {col} COLLATE NOCASE "
+                           f"ORDER BY {order}, {col} LIMIT 1000", args).fetchall()
+
     with connect() as con:
-        roads = con.execute(f"SELECT street, COUNT(*) n FROM leads WHERE expired = 0 AND {CONTACT} AND street != '' "
-                            "AND (? = '' OR city = ?) AND (? = '' OR area = ?) GROUP BY street COLLATE NOCASE ORDER BY n DESC, street",
-                            (city, city, area, area)).fetchall()
-        areas = con.execute(f"SELECT area, COUNT(*) n FROM leads WHERE expired = 0 AND {CONTACT} AND area != '' AND (? = '' OR city = ?) "
-                            "GROUP BY area ORDER BY n DESC LIMIT 200", (city, city)).fetchall()
-        groups = con.execute(f"SELECT grp, COUNT(*) n, SUM(website_kind != 'own' AND length(d10) = 10 AND {MOBILE}) ready "
-                             f"FROM leads WHERE expired = 0 AND {CONTACT} AND grp != '' GROUP BY grp ORDER BY grp = 'Other', ready DESC").fetchall()
-        q = lambda col: con.execute(f"SELECT {col}, COUNT(*) n FROM leads WHERE expired = 0 AND {CONTACT} AND {col} != '' "
-                                    f"GROUP BY {col} ORDER BY n DESC LIMIT 200").fetchall()
+        now = {r["grp"]: r["n"] for r in count("grp")}
+        groups = [{"grp": r["grp"], "n": now.get(r["grp"], 0)} for r in con.execute(
+            f"SELECT grp FROM leads WHERE expired = 0 AND {CONTACT} AND grp != '' GROUP BY grp ORDER BY grp = 'Other', COUNT(*) DESC, grp")]
+        cities, areas, roads = count("city", "area", "street"), count("area", "street"), count("street")
+        where, args = _where({k: v for k, v in f.items() if k != "source"})
+        srcs = con.execute(f"SELECT source, COUNT(*) n FROM lead_sources WHERE lead_id IN (SELECT id FROM leads WHERE {where}) "
+                           "GROUP BY source ORDER BY n DESC", args).fetchall()
         st = con.execute(f"SELECT COUNT(*) total, SUM(length(d10) = 10 AND {MOBILE}) mobile, SUM(phone != '') phone, SUM(website_kind != 'own') no_site, "
                          "SUM(phone != '' AND website_kind != 'own' AND business_status IN ('', 'OPERATIONAL') "
                          "AND status IN ('new', 'to_call')) ready, SUM(status NOT IN ('new', 'to_call')) contacted "
                          f"FROM leads WHERE expired = 0 AND {CONTACT}").fetchone()
         hidden = con.execute(f"SELECT COUNT(*) FROM leads WHERE expired = 0 AND NOT {CONTACT}").fetchone()[0]
         expired = con.execute("SELECT COUNT(*) FROM leads WHERE expired = 1").fetchone()[0]
-        srcs = con.execute(f"SELECT source, COUNT(*) n FROM lead_sources WHERE lead_id IN (SELECT id FROM leads WHERE expired = 0 AND {CONTACT}) "
-                           "GROUP BY source ORDER BY n DESC").fetchall()
-    return {"streets": roads, "areas": areas, "groups": groups, "states": q("state"), "sources": srcs, "cities": q("city"), "categories": q("category"), "stats": dict(st), "expired": expired, "hidden": hidden}
+    return {"streets": roads, "areas": areas, "groups": groups, "sources": srcs, "cities": cities, "stats": dict(st), "expired": expired, "hidden": hidden}
 
 
 def get(lead_id: str):
@@ -573,7 +579,7 @@ def update(lead_id: str, status: str | None = None, dnd_checked: bool | None = N
 
 
 EXPORT_COLS = ["id", "source", "name", "phone_intl", "phone", "email", "grp", "category", "street", "area", "city", "state", "pincode", "address",
-               "website", "website_kind", "rating", "reviews_count", "score", "status", "dnd_checked", "whatsapp", "gmaps",
+               "website", "website_kind", "rating", "reviews_count", "score", "status", "dnd_checked", "whatsapp", "gmaps", "sure",
                "ai_point", "maps_url"]
 
 
@@ -698,6 +704,7 @@ def _join(con, keep: str, extra) -> None:
     con.execute("UPDATE leads SET dnd_checked = MAX(dnd_checked, ?), notes = TRIM(notes || char(10) || ?, char(10)), "
                 "first_seen = MIN(first_seen, ?), whatsapp = CASE WHEN whatsapp IN ('', 'ask') AND ? != '' THEN ? ELSE whatsapp END WHERE id = ?",
                 (extra["dnd_checked"], extra["notes"], extra["first_seen"], extra["whatsapp"], extra["whatsapp"], keep))
+    con.execute("UPDATE leads SET sure = COALESCE(sure, ?) WHERE id = ?", (extra["sure"], keep))
     con.execute("UPDATE leads SET gmaps = ?, gmaps_id = ?, gmaps_at = ? WHERE id = ? AND gmaps = ''",
                 (extra["gmaps"], extra["gmaps_id"], extra["gmaps_at"], keep))
     if not con.execute("SELECT 1 FROM lead_reviews WHERE lead_id = ?", (keep,)).fetchone():

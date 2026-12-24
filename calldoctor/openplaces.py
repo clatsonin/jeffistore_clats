@@ -232,6 +232,18 @@ def shops(log: Callable[[str], None] = print) -> tuple[list[dict], str]:
 
 # ---------------------------------------------------------------- adding leads
 
+def fill_sure() -> None:
+    """Give the leads from this list its score for how sure it is that the shop exists."""
+    path = saved()
+    with leads.connect() as con:
+        ids = {r["d10"]: r["id"] for r in con.execute("SELECT id, d10 FROM leads WHERE sure IS NULL AND id IN "
+                                                      "(SELECT lead_id FROM lead_sources WHERE source = 'overture')")}
+        if path and ids:
+            con.executemany("UPDATE leads SET sure = ? WHERE id = ?", [
+                (round(s["confidence"] * 100), ids[d]) for s in map(json.loads, path.read_text(encoding="utf-8").split("\n"))
+                if (d := leads.digits(s["phone"])) in ids])
+
+
 def collect(groups: list[str], per: int, log: Callable[[str], None] = print, city: str = "") -> dict[str, int]:
     """Add up to `per` new shops for each category to the leads, the surest ones first. Returns how many were added."""
     everything, date = shops(log)
@@ -250,6 +262,7 @@ def collect(groups: list[str], per: int, log: Callable[[str], None] = print, cit
                     continue
                 data = {k: v for k, v in s.items() if v and k not in ("group", "confidence")}
                 n += leads.add_business(con, phones, data, "overture", f"Overture Maps, {date}") == "added"
+        fill_sure()
         added[g] = n
         log(f"{g}: {n} new")
     log(f"{sum(added.values())} new shops with a mobile number and no website")

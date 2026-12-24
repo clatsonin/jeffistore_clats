@@ -88,9 +88,14 @@ def test_filters(db):
     assert names(website_kind="no_own") == {"A Mobiles", "B Beauty", "D Silks"} and len(names(website_kind="any")) == 4
     assert names(grp="Clothing & textiles", website_kind="no_own") == {"D Silks"}
     assert names(city="Chennai", area="Adyar") == {"B Beauty"}
-    f = leads.facets("Madurai")
+    f = leads.facets({"city": "Madurai", "website_kind": "no_own"})
     assert [a["area"] for a in f["areas"]] == ["Simmakkal"] and f["stats"]["mobile"] == 3
-    assert {g["grp"]: g["ready"] for g in f["groups"]}["Clothing & textiles"] == 1
+    # every number is what picking it gives together with the other filters
+    assert {g["grp"]: g["n"] for g in f["groups"]} == {"Clothing & textiles": 1, "Electronics & mobiles": 0, "Beauty & salons": 0}
+    f = leads.facets({"grp": "Clothing & textiles", "city": "Chennai"})
+    assert [(c["city"], c["n"]) for c in f["cities"]] == [("Madurai", 2)] and f["areas"] == []
+    page = TestClient(web.app).get("/leads/db", params={"grp": "Clothing & textiles", "city": "Chennai"}).text
+    assert "<b>0 leads</b>" in page and '<option value="Chennai" selected>Chennai (0)</option>' in page      # stays picked
 
 
 def test_old_database_gets_the_new_columns(db):
@@ -111,6 +116,7 @@ def test_two_pages(db):
         time.sleep(0.05)
     page = client.get("/leads/db?phone=mobile&grp=Electronics+%26+mobiles").text
     assert "<b>2 leads</b>" in page and "Velachery" in page and "Overture Maps" in page
+    assert "Exists: " in page and all(x["sure"] for x in leads.find({"sort": "sure"})[0])
     assert "err=" in client.post("/leads/open", data={"per": 2}, follow_redirects=False).headers["location"]
     r = client.get("/leads?source=overture&sort=newest", follow_redirects=False)          # older links to a filtered list
     assert r.status_code == 303 and r.headers["location"].startswith("/leads/db?") and "source=overture" in r.headers["location"]

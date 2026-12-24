@@ -34,7 +34,7 @@
     <div class="muted" style="font-size:13.5px">Adds shops with a mobile number and no website, from Overture Maps (a free, open business list). No key needed.
       The number is how many the Lead DB already has with a mobile and no website.</div>
     <div class="cats">{% for g in open_groups %}<label class="chk"><input type="checkbox" name="grp" value="{{ g }}" checked> {{ g }}
-      <span class="muted">{% for x in facets.groups if x.grp == g %}{{ x.ready or 0 }}{% else %}0{% endfor %}</span></label>{% endfor %}</div>
+      <span class="muted">{% for x in facets.groups if x.grp == g %}{{ x.n }}{% else %}0{% endfor %}</span></label>{% endfor %}</div>
     <label class="chk" style="display:inline-flex">New shops per category <input type="number" name="per" value="100" min="1" max="1000" style="width:90px"></label>
     <label class="chk" style="display:inline-flex">Only in <input type="text" name="city" placeholder="Any city, town or area" style="width:210px"></label>
     <button class="btn primary">Find shops</button>

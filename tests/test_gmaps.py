@@ -114,3 +114,13 @@ def test_without_a_key_or_over_the_limit(google, monkeypatch):
     page = c.post(f"/leads/{A}/gmaps").text
     assert "needs a Google key" in page and "https://www.google.com/maps/search/?api=1&amp;query=Sri+Balaji" in page
     assert "needs a Google key" in c.post("/leads/gmaps", data={"qs": ""}).text
+
+
+def test_marks_made_by_hand(google):
+    c = TestClient(web.app)
+    page = c.get("/leads/db").text
+    assert page.count('target="gmaps"') == 3 and "https://www.google.com/maps/search/?api=1&amp;query=Anna+Tyres" in page
+    for on in ("match", "differs", "missing", ""):
+        assert c.post(f"/leads/{A}/gmaps/mark", data={"on": on}).status_code == 200 and leads.get(A)[0]["gmaps"] == on
+    assert c.post(f"/leads/{A}/gmaps/mark", data={"on": "x"}).status_code == 400
+    assert c.post("/leads/nope/gmaps/mark", data={"on": "match"}).status_code == 404

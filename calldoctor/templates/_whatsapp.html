@@ -9,6 +9,16 @@
   </span>
   <span class="said" role="status"></span>
 </form>{% endif %}{% endmacro %}
+{# The address: open it on Google Maps (an ordinary link) and mark what you saw. Uses the same script. #}
+{% macro on_maps(l, link) %}<form class="wa" method="post" action="/leads/{{ l.id }}/gmaps/mark" data-on="{{ l.gmaps }}">
+  <a class="btn small" href="{{ link }}" target="gmaps" rel="noreferrer" title="Opens this shop and address on Google Maps, in another tab. Free.">Google Maps</a>
+  <span class="marks">
+  {%- for k, v, t in [('match', 'Right', 'The shop is on Google Maps at this address'), ('differs', 'Wrong', 'The shop is there, but at another address'), ('missing', 'Not there', 'Google Maps does not show this shop')] %}
+  <button class="yn {{ 'yes' if k == 'match' else 'no' }}" name="on" value="{{ k }}" aria-pressed="{{ 'true' if l.gmaps == k else 'false' }}" title="{{ t }}">{{ v }}</button>
+  {%- endfor %}
+  </span>
+  <span class="said" role="status"></span>
+</form>{% endmacro %}
 {% macro whatsapp_script() %}<style>
   .wa { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 5px; max-width: 230px; }
   .wa .marks { display: inline-flex; gap: 4px; }

@@ -20,7 +20,7 @@ SEEN: dict[str, dict] = {}      # lead id -> what Google said
 
 
 def link(lead) -> str:
-    """Google Maps opened on this shop. Free: it's an ordinary link, not an API request."""
+    """Google Maps opened on this shop. Free: an ordinary link a person opens, not an API request."""
     ask = {"api": 1, "query": ", ".join(x for x in (lead["name"], lead["address"] or lead["city"]) if x)}
     if lead["gmaps_id"]:
         ask["query_place_id"] = lead["gmaps_id"]

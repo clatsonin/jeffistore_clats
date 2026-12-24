@@ -141,7 +141,7 @@ def leads_db_page(request: Request, page: int = 1, msg: str = "", err: str = "")
     f.setdefault("website_kind", "no_own")
     rows, total = leads.find(f, limit=PER_PAGE, offset=(max(page, 1) - 1) * PER_PAGE)
     return _page(request, "leads_db.html", "leads_db", rows=rows, total=total, page=max(page, 1),
-                 pages=max(1, -(-total // PER_PAGE)), f=f, qs=urlencode(f), facets=leads.facets(f.get("city", ""), f.get("area", "")), GMAPS=gmaps.RESULTS,
+                 pages=max(1, -(-total // PER_PAGE)), f=f, qs=urlencode(f), facets=leads.facets(f), GMAPS=gmaps.RESULTS, gm_link=gmaps.link,
                  group_qs=urlencode({k: v for k, v in f.items() if k != "grp"}), msg=msg, err=err,
                  STATUSES=leads.STATUSES, WEBSITE_LABELS=leads.WEBSITE_LABELS)
 
@@ -164,7 +164,7 @@ def leads_page(request: Request, estimate: int = 0, msg: str = "", err: str = ""
         return RedirectResponse("/leads/db?" + urlencode({"website_kind": "any", **ask}), status_code=303)
     expired_now = leads.expire_old()
     est = leads.get_search(estimate) if estimate else None
-    return _page(request, "leads.html", "leads", facets=leads.facets(), open_groups=openplaces.CATEGORIES,
+    return _page(request, "leads.html", "leads", facets=leads.facets({"phone": "mobile", "website_kind": "no_own"}), open_groups=openplaces.CATEGORIES,
                  searches=leads.recent_searches(), links=[r for r in scraper.recent_runs(20) if not r["saved"]][:5], usage=leads.usage(), est=est if est and est["status"] == "estimated" else None,
                  msg=msg, err=err, expired_now=expired_now, jobs=jobs.active(),
                  STATUSES=leads.STATUSES, WEBSITE_LABELS=leads.WEBSITE_LABELS)
@@ -330,6 +330,18 @@ def lead_whatsapp_check(lead_id: str):
         on, said = "ask", "No photo shows. Ask them on the call."
     leads.update(lead_id, whatsapp=on)
     return {"on": on, "said": said}
+
+
+@app.post("/leads/{lead_id}/gmaps/mark")
+def lead_gmaps_mark(request: Request, lead_id: str, on: str = Form("")):
+    """What the person saw on Google Maps: match, differs, missing, or "" to clear it."""
+    if on not in ("match", "differs", "missing", ""):
+        raise HTTPException(400, "match, differs, missing or empty")
+    lead = leads.get(lead_id)[0]
+    if lead is None:
+        raise HTTPException(404, "No such lead")
+    leads.save_gmaps(lead_id, on, lead["gmaps_id"])
+    return _back(request)
 
 
 @app.post("/leads/{lead_id}/gmaps")

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_whatsapp.html" import whatsapp, whatsapp_script %}
+{% from "_whatsapp.html" import on_maps, whatsapp, whatsapp_script %}
 {% block title %}{{ lead.name }} · Leads · Call Doctor{% endblock %}
 {% block head %}
 <style>
@@ -51,7 +51,8 @@
         <dt>Phone</dt><dd>{% if lead.phone %}<a href="tel:{{ lead.phone_intl or lead.phone }}">{{ lead.phone_intl or lead.phone }}</a>{% else %}<span class="muted">Not found</span>{% endif %}<div>{{ whatsapp(lead) }}</div></dd>
         {% if lead.email %}<dt>Email</dt><dd><a href="mailto:{{ lead.email }}">{{ lead.email }}</a></dd>{% endif %}
         <dt>Website</dt><dd>{% if lead.website %}<a href="{{ lead.website }}" target="_blank" rel="noopener">{{ lead.website }}</a> <span class="muted">· {{ WEBSITE_LABELS[lead.website_kind] }}</span>{% else %}<b style="color:var(--pass)">No website</b>{% endif %}</dd>
-        <dt>Address</dt><dd>{{ lead.address or '–' }}</dd>
+        <dt>Address</dt><dd>{{ lead.address or '–' }}{% if lead.source != 'google' %}<div>{{ on_maps(lead, gm_link) }}</div>{% endif %}</dd>
+        {% if lead.sure is not none %}<dt>Exists</dt><dd>{{ lead.sure }}% sure <span class="muted">· Overture Maps' score that this shop exists; not a check of the address</span></dd>{% endif %}
         {% if lead.rating %}<dt>{{ 'Google rating' if lead.source == 'google' else 'Rating' }}</dt><dd><b style="color:#fdb022">★ {{ lead.rating }}</b> from {{ lead.reviews_count }} reviews</dd>{% endif %}
         {% if lead.price_level %}<dt>Price level</dt><dd>{{ lead.price_level|capitalize }}</dd>{% endif %}
         {% if lead.business_status %}<dt>On Google</dt><dd>{{ {'OPERATIONAL': 'Open', 'CLOSED_TEMPORARILY': 'Closed for now', 'CLOSED_PERMANENTLY': 'Closed for good'}.get(lead.business_status, lead.business_status) }}</dd>{% endif %}
@@ -90,8 +91,7 @@
       {% elif lead.gmaps %}<p class="muted" style="margin:0">Checked on {{ lead.gmaps_at[:10] }}. Check again to see the address and reviews: Google doesn't allow saving them.</p>
       {% else %}<p class="muted" style="margin:0">Compares this address with Google Maps and shows the rating and reviews.</p>{% endif %}
       <div style="display:flex;gap:8px;margin-top:12px">
-        <form method="post" action="/leads/{{ lead.id }}/gmaps"><button class="btn small" title="Uses 1 or 2 Google requests">{{ 'Check again' if lead.gmaps else 'Check on Google Maps' }}</button></form>
-        <a class="btn small" href="{{ gm_link }}" target="_blank" rel="noopener noreferrer">Open in Google Maps</a></div>
+        <form method="post" action="/leads/{{ lead.id }}/gmaps"><button class="btn small" title="Uses 1 or 2 Google requests">{{ 'Check again' if lead.gmaps else 'Check on Google Maps' }}</button></form></div>
     </div>
     {% endif %}
 

@@ -154,8 +154,11 @@ website of their own (none at all, or only a Facebook-type page).
   the shop by name and address, then by phone number, and marks it *Address confirmed*, *Address
   differs*, *Not found* or *Closed*. The lead's page shows Google's address, rating and reviews
   until the dashboard closes: Google's terms don't allow saving them, so only the result and the
-  place ID are kept. It uses 1 or 2 requests a shop, counted in `PLACES_MONTHLY_LIMIT`. **Open in
-  Google Maps** is an ordinary link: free, and no key needed.
+  place ID are kept. It uses 1 or 2 requests a shop, counted in `PLACES_MONTHLY_LIMIT`.
+* **Without a key**: the **Google Maps** link on each lead opens the shop there (free); press
+  *Right*, *Wrong* or *Not there* for what you saw. The page isn't read automatically, as Google's
+  terms don't allow it.
+* **Exists: 95% sure** is Overture Maps' own score that the shop exists, not a check of its address.
 * **WhatsApp**: **Check photo** on a lead reads WhatsApp's public page for that number, signed
   out. A photo or business name means it's on WhatsApp, so the lead is marked **Yes**. Without
   one it's marked **Ask on call**, as many people have no photo or hide it. **Open** opens the
