@@ -48,6 +48,7 @@ belong to `website_proposal`.
 | Path | What |
 |---|---|
 | `calldoctor/models.py` | The data contract every stage shares |
+| `calldoctor/align.py` | Estimates when each line was said, for transcripts without times |
 | `calldoctor/ingest.py` | Loads a call folder (`call.json`, `transcript.txt` or audio only) |
 | `calldoctor/audio.py` | Reply delays, interruptions, silences, talk ratio, pitch/loudness |
 | `calldoctor/campaigns.py` | Campaigns: instruction.md -> plan.yaml (Claude, or the outline reader) |
@@ -100,7 +101,10 @@ with the agent on the left channel and the customer on the right is best.
 * **Upload**: recordings (WAV/MP3/FLAC/OGG, stereo) and transcripts (.txt/.json),
   several at once, paired by file name, or a pasted transcript, into the selected
   campaign. Analysed in the background. A recording without a transcript gets
-  timing analysis only (no speech-to-text yet). Later, calls can come straight
+  timing analysis only (no speech-to-text yet). A transcript without times
+  (`1. Agent` with the words below, or `Agent: words`) works when its recording is
+  uploaded too: the times are estimated by matching the two (`align.py`), also when
+  both voices share one channel. Talking over the customer can't be measured then. Later, calls can come straight
   from storage into a campaign instead.
 * **Call plan**: the campaign's plan and its `instruction.md`, editable.
 

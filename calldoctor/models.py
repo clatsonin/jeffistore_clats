@@ -48,6 +48,7 @@ class Call(BaseModel):
     campaign: str = DEFAULT_CAMPAIGN
     language: str = "ta-en-romanized"
     audio: Optional[AudioRef] = None
+    timing_note: str = ""        # set when the transcript had no times and they were worked out from the recording
     turns: list[Turn]
 
     _legacy = model_validator(mode="before")(_legacy_campaign)
@@ -74,7 +75,8 @@ class TurnAudio(BaseModel):
 
 
 class AudioMetrics(BaseModel):
-    source: Literal["audio", "transcript"]   # "transcript" = timestamps only, less precise
+    # "transcript" = timestamps only, less precise; "estimated" = matched to a one-channel recording (align.py)
+    source: Literal["audio", "transcript", "estimated"]
     duration: float
     talk_time: dict[Speaker, float]
     talk_ratio_agent: float                  # agent talk / total talk
@@ -239,6 +241,7 @@ class Report(BaseModel):
     plan: Optional[StagePlan] = None
     reactions: list[CustomerReaction] = []
     versions: dict[str, str]      # checklist / prompt / model versions that produced this
+    timing_note: str = ""         # how the times were worked out, when the transcript had none
     warnings: list[str] = []      # e.g. "LLM judge unavailable: ..." (report is partial)
     created_at: str
 

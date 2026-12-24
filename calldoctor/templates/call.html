@@ -154,24 +154,25 @@
         {% if r.audio.median_agent_delay is not none %}
         <span class="chip">Reply delay median <b>{{ '%.1f' % r.audio.median_agent_delay }}s</b> · p90 <b>{{ '%.1f' % r.audio.p90_agent_delay }}s</b></span>
         {% endif %}
-        <span class="chip">Interruptions <b>{{ n_interruptions }}</b></span>
+        <span class="chip">Interruptions <b>{{ n_interruptions if r.audio.source != 'estimated' else 'not measurable' }}</b></span>
         <span class="chip">Flags <b>{{ r.flags|length }}</b></span>
-        <span class="chip muted">Timing from {{ 'audio' if has_audio else 'transcript only' }}</span>
+        <span class="chip muted">Timing {{ 'from audio' if has_audio else 'estimated from the recording' if r.audio.source == 'estimated' else 'from transcript only' }}</span>
       </div>
+      {% if r.timing_note %}<p class="muted" style="margin:10px 0 0;font-size:13px">{{ r.timing_note }}</p>{% endif %}
       {% for w in r.warnings %}<div class="warn">{{ w }}</div>{% endfor %}
     </div>
   </div>
 </div>
 
 <div class="panel">
-  {% if has_audio %}
+  {% if can_play %}
   <div class="player">
     <button id="play">▶ Play</button>
     <span class="time" id="time">0:00</span>
     <span class="muted" style="font-size:12px">Click a timestamp, a flag or the waveform to jump there. Space = play/pause.</span>
     <div class="legend"><span><i style="background:var(--high)"></i>high</span><span><i style="background:var(--medium)"></i>medium</span><span><i style="background:var(--low)"></i>low</span></div>
   </div>
-  <div id="wave"><span class="ch-label" style="top:4px;color:var(--agent)">AGENT</span><span class="ch-label" style="top:68px;color:var(--customer)">CUSTOMER</span></div>
+  <div id="wave">{% if has_audio %}<span class="ch-label" style="top:4px;color:var(--agent)">AGENT</span><span class="ch-label" style="top:68px;color:var(--customer)">CUSTOMER</span>{% endif %}</div>
   {% else %}
   <p class="muted">No audio for this call: timeline and timings come from the transcript.</p>
   {% endif %}
@@ -397,7 +398,7 @@
 </section>
 
 <script type="module">
-  const HAS_AUDIO = {{ 'true' if has_audio else 'false' }};
+  const HAS_AUDIO = {{ 'true' if can_play else 'false' }}, STEREO = {{ 'true' if has_audio else 'false' }};
   const TIMELINE = {{ timeline|tojson }};
   const COLORS = { high: "rgba(249,112,102,.30)", medium: "rgba(253,176,34,.26)", low: "rgba(141,146,179,.22)" };
   const turns = [...document.querySelectorAll(".turn")];
@@ -431,8 +432,9 @@
     const regions = Regions.create();
     ws = WaveSurfer.create({
       container: "#wave", url: "/audio/{{ r.call_id }}", height: 64,
-      splitChannels: [{ waveColor: "#4b5f9e", progressColor: "#7aa2ff" },
-                      { waveColor: "#24715a", progressColor: "#34d3a0" }],
+      waveColor: "#4b5f9e", progressColor: "#7aa2ff",
+      ...(STEREO && { splitChannels: [{ waveColor: "#4b5f9e", progressColor: "#7aa2ff" },
+                                      { waveColor: "#24715a", progressColor: "#34d3a0" }] }),
       cursorColor: "#ffffff", normalize: true, plugins: [regions],
     });
     ws.on("decode", () => {

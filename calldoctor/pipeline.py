@@ -107,6 +107,7 @@ def analyze_folder(folder: str | Path, agent_prompt: str | None = None, log=prin
         reactions=reactions,
         versions={"checklist": cl.fingerprint, "judge_prompt": llm.JUDGE_PROMPT_VERSION,
                   "suggest_prompt": llm.SUGGEST_PROMPT_VERSION, "model": llm.MODEL},
+        timing_note=call.timing_note,
         warnings=warnings,
         created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
     )

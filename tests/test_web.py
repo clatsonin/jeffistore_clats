@@ -86,6 +86,34 @@ def test_upload_pairs_files_and_analyses(client):
     assert client.get("/calls/shop_7-2").status_code == 200
 
 
+def test_transcript_without_times(client, tmp_path):
+    """One channel with both voices + "1. Agent" lines: the times come from the recording."""
+    import soundfile as sf
+
+    call = json.loads((CALLS / "fc_good" / "call.json").read_text(encoding="utf-8"))
+    x, sr = sf.read(str(CALLS / "fc_good" / "call.wav"))
+    sf.write(str(tmp_path / "mono.wav"), x @ [.5, .15], sr)                    # the customer is quieter, as on real calls
+    who = {"agent": "Agent", "customer": "Caller"}
+    text = "\n".join(f"{i}. {who[t['speaker']]}\n{t['text']}" for i, t in enumerate(call["turns"], 1))
+    data = {"campaign": "website_proposal", "pasted": text}
+    r = client.post("/upload", data=data)
+    assert r.status_code == 400 and "has no times" in r.text                   # nothing to take them from
+    files = [("files", ("mono.wav", (tmp_path / "mono.wav").read_bytes(), "audio/wav"))]
+    assert client.post("/upload", files=files, data=data, follow_redirects=False).status_code == 303
+    _wait_jobs()
+    rep = json.loads(Path(store.get_call("mono")["report_path"]).read_text(encoding="utf-8"))
+    assert [t["text"] for t in rep["turns"]] == [t["text"] for t in call["turns"]] and rep["audio"]["source"] == "estimated"
+    off = [abs(a["start"] - b["start"]) for a, b in zip(rep["turns"], call["turns"])]
+    assert max(off) < 1, off
+    assert next(c for c in rep["checks"] if c["check_id"] == "no_interruptions")["passed"] is None
+    page = client.get("/calls/mono").text
+    assert "Timing estimated from the recording" in page and 'id="play"' in page and "not measurable" in page
+    assert client.get("/audio/mono").status_code == 200
+    # a transcript of some other, much longer call
+    r = client.post("/upload", files=files, data=data | {"pasted": "\n".join(["Agent: vanakkam sir", "Caller: haan"] * 60)})
+    assert r.status_code == 400 and "stretches of speech" in r.text
+
+
 def test_upload_audio_only_gives_timing(client):
     files = [("files", ("raw.wav", (CALLS / "fc_bad" / "call.wav").read_bytes(), "audio/wav"))]
     client.post("/upload", files=files, data={"campaign": "website_proposal"}, follow_redirects=False)

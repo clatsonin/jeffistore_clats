@@ -5,6 +5,7 @@ Accepted inputs, in a call folder:
   * transcript.txt   - a simple text transcript, one turn per line:
                          [00:01.2 - 00:04.5] Agent: Vanakkam sir ...
                          [00:05.0 - 00:06.1] Customer: Haan sollunga
+    (web uploads may leave the times out when there's a recording: see add_times)
     plus optional meta.json  {"call_id": ..., "call_type": ...}
   * call.wav / call.mp3 next to either of the above is picked up as the audio.
 
@@ -54,6 +55,38 @@ def parse_text_transcript(text: str) -> list[Turn]:
             text=m["text"].strip(),
         ))
     return turns
+
+
+_HEAD = re.compile(r"^\s*(?:\d+[.)]?\s+)?(agent|customer|bot|ai|user|caller)\s*(?::\s*(.*))?$", re.IGNORECASE)
+
+
+def parse_untimed(text: str) -> list[tuple[str, str]]:
+    """A transcript without times -> (speaker, text) lines; [] if it isn't one. Reads "1. Agent" with the words on
+    the lines below it, and "Agent: words"."""
+    out: list[tuple[str, str]] = []
+    for line in text.splitlines():
+        if m := _HEAD.match(line):
+            out.append((_WHO[m[1].lower()], (m[2] or "").strip()))
+        elif line.strip():
+            if not out:
+                return []
+            out[-1] = (out[-1][0], f"{out[-1][1]} {line.strip()}".strip())
+    return [(who, words) for who, words in out if words]
+
+
+def add_times(lines: list[tuple[str, str]], audio: Path) -> tuple[str, str]:
+    """Untimed lines and their recording -> the transcript with times, and a note on how good the times are."""
+    import soundfile as sf
+
+    from .align import align
+
+    x, sr = sf.read(str(audio), always_2d=True)
+    times = align(x.mean(axis=1), sr, lines)
+    unheard = [str(i) for i, (s, e) in enumerate(times, 1) if s == e]
+    note = "The transcript had no times, so they were estimated by matching it to the recording."
+    if unheard:
+        note += f" Not heard in the recording: line {', '.join(unheard)}."
+    return "".join(f"[{s:.2f} - {e:.2f}] {who.title()}: {words}\n" for (who, words), (s, e) in zip(lines, times)), note
 
 
 def turns_from_audio(path: Path, join_gap: float = 0.8) -> list[Turn]:
@@ -110,6 +143,7 @@ def load_call(folder: str | Path) -> Call:
         call = Call(
             call_id=meta.get("call_id", folder.name),
             campaign=_campaign(meta),
+            timing_note=meta.get("timing_note", ""),
             turns=parse_text_transcript((folder / "transcript.txt").read_text(encoding="utf-8")),
         )
     elif audio := next((folder / n for n in AUDIO_NAMES if (folder / n).exists()), None):

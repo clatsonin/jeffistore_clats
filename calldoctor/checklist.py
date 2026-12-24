@@ -127,6 +127,8 @@ def _reply_latency(call: Call, audio: AudioMetrics, p: dict) -> RuleResult:
 
 
 def _no_interruptions(call: Call, audio: AudioMetrics, p: dict) -> RuleResult:
+    if audio.source == "estimated":
+        return None, "Can't be measured: both voices are on one channel in this recording.", []
     hits = [e for e in audio.events if e.kind == "interruption"]
     ok = len(hits) <= p.get("max_interruptions", 0)
     reason = "No interruptions." if not hits else \

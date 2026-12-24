@@ -26,7 +26,7 @@ from fastapi.templating import Jinja2Templates
 
 from . import campaigns, gmaps, insights, issues, jobs, leads, openplaces, places, scraper, store, whatsapp
 from .checklist import Checklist, load_plan
-from .ingest import load_call, parse_text_transcript
+from .ingest import AUDIO_NAMES, add_times, load_call, parse_text_transcript, parse_untimed
 from .models import Call, Report
 
 app = FastAPI(title="Call Doctor")
@@ -453,7 +453,8 @@ def call_view(request: Request, call_id: str):
     loose = []
     for f in report.flags:
         (flags_by_turn.setdefault(f.turn_id, []) if f.turn_id else loose).append(f)
-    has_audio = report.audio.source == "audio"
+    has_audio = report.audio.source == "audio"           # a channel per speaker
+    can_play = has_audio or _audio_path(row) is not None
     timeline = [{"id": f.id, "start": f.start, "end": max(f.end, f.start + 0.4),
                  "severity": f.severity, "label": CATEGORY_LABELS.get(f.category, f.category)}
                 for f in report.flags]
@@ -478,7 +479,7 @@ def call_view(request: Request, call_id: str):
         r=report, flags_by_turn=flags_by_turn, loose_flags=loose,
         turn_audio={t.turn_id: t for t in report.audio.turns},
         flag_index={f.id: f for f in report.flags}, labels=CATEGORY_LABELS,
-        has_audio=has_audio, timeline=timeline,
+        has_audio=has_audio, can_play=can_play, timeline=timeline,
         n_interruptions=sum(e.kind == "interruption" for e in report.audio.events),
         plan=plan, stage_names={s.stage_id: s.name for s in stages},
         stage_status={s.stage_id: s.status for s in stages},
@@ -505,14 +506,16 @@ def reanalyze(call_id: str):
     return RedirectResponse("/calls", status_code=303)
 
 
+def _audio_path(row) -> Path | None:
+    return next((p for n in AUDIO_NAMES if (p := Path(row["folder"]) / n).exists()), None)
+
+
 @app.get("/audio/{call_id}")
 def audio_file(call_id: str):
-    report, row = _load(call_id)
-    folder = Path(row["folder"])
-    for name in ("call.wav", "call.mp3", "call.flac", "call.ogg"):
-        if (folder / name).exists():
-            return FileResponse(folder / name)
-    raise HTTPException(404, "No audio for this call")
+    path = _audio_path(_load(call_id)[1])
+    if path is None:
+        raise HTTPException(404, "No audio for this call")
+    return FileResponse(path)
 
 
 @app.get("/api/jobs")
@@ -579,7 +582,8 @@ def _save_audio(data: bytes, filename: str, folder: Path, agent_channel: str) ->
     sf.write(str(folder / "call.wav"), x[:, :2], sr, subtype="PCM_16")
 
 
-def _save_transcript(text: str, filename: str, folder: Path, call_id: str, campaign: str) -> None:
+def _save_transcript(text: str, filename: str, folder: Path, call_id: str, campaign: str) -> str:
+    """Returns a note when the times had to be worked out from the recording."""
     if filename.lower().endswith(".json"):
         try:
             data = json.loads(text)
@@ -591,8 +595,15 @@ def _save_transcript(text: str, filename: str, folder: Path, call_id: str, campa
         Call.model_validate(data)
         (folder / "call.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     else:
+        note, lines = "", parse_untimed(text)
+        if lines:
+            if not (folder / "call.wav").exists():
+                raise ValueError("this transcript has no times. Add the recording too and the times are worked out from it.")
+            text, note = add_times(lines, folder / "call.wav")
         parse_text_transcript(text)                 # raises with the bad line number
         (folder / "transcript.txt").write_text(text, encoding="utf-8")
+        return note
+    return ""
 
 
 def _campaign_choices():
@@ -656,15 +667,16 @@ async def upload(request: Request,
         cid = _unique_id(_slug(call_id.strip() or stem))
         folder = UPLOADS_DIR / cid
         folder.mkdir(parents=True)
+        note = ""
         try:
             if "audio" in g:
                 _save_audio(await g["audio"].read(), g["audio"].filename, folder, agent_channel)
             if "transcript" in g:
                 text = (await g["transcript"].read()).decode("utf-8-sig")
-                _save_transcript(text, g["transcript"].filename, folder, cid, campaign)
+                note = _save_transcript(text, g["transcript"].filename, folder, cid, campaign)
             elif "pasted" in g:
-                _save_transcript(g["pasted"], "pasted.txt", folder, cid, campaign)
-            (folder / "meta.json").write_text(json.dumps({"call_id": cid, "campaign": campaign}), encoding="utf-8")
+                note = _save_transcript(g["pasted"], "pasted.txt", folder, cid, campaign)
+            (folder / "meta.json").write_text(json.dumps({"call_id": cid, "campaign": campaign, "timing_note": note}), encoding="utf-8")
             load_call(folder)                       # fail now, with a clear message, not in the job
         except (ValueError, UnicodeDecodeError) as e:
             shutil.rmtree(folder, ignore_errors=True)

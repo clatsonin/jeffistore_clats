@@ -185,7 +185,7 @@ def analyze(call: Call, folder: str | Path) -> AudioMetrics:
     total = (talk["agent"] + talk["customer"]) or 1.0
 
     return AudioMetrics(
-        source="audio" if channels else "transcript",
+        source="audio" if channels else "estimated" if call.timing_note else "transcript",
         duration=duration,
         talk_time=talk,
         talk_ratio_agent=round(talk["agent"] / total, 3),
