@@ -24,7 +24,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
-from . import campaigns, insights, issues, jobs, leads, openplaces, places, scraper, store, whatsapp
+from . import campaigns, gmaps, insights, issues, jobs, leads, openplaces, places, scraper, store, whatsapp
 from .checklist import Checklist, load_plan
 from .ingest import load_call, parse_text_transcript
 from .models import Call, Report
@@ -112,7 +112,9 @@ def home(request: Request):
 
 # ---------------------------------------------------------------- leads (outreach)
 
-LEAD_FILTERS = ("q", "state", "city", "area", "grp", "category", "website_kind", "source", "phone", "whatsapp", "min_rating", "min_reviews",
+NO_GOOGLE_KEY = ("The Google Maps check needs a Google key: add GOOGLE_PLACES_API_KEY=... to the .env file in the "
+                 "call_doctor folder. Until then, use “Open in Google Maps” on a lead's page.")
+LEAD_FILTERS = ("q", "state", "city", "area", "street", "gmaps", "grp", "category", "website_kind", "source", "phone", "whatsapp", "min_rating", "min_reviews",
                 "status", "sort", "expired")
 PER_PAGE = 50
 
@@ -139,7 +141,7 @@ def leads_db_page(request: Request, page: int = 1, msg: str = "", err: str = "")
     f.setdefault("website_kind", "no_own")
     rows, total = leads.find(f, limit=PER_PAGE, offset=(max(page, 1) - 1) * PER_PAGE)
     return _page(request, "leads_db.html", "leads_db", rows=rows, total=total, page=max(page, 1),
-                 pages=max(1, -(-total // PER_PAGE)), f=f, qs=urlencode(f), facets=leads.facets(f.get("city", "")),
+                 pages=max(1, -(-total // PER_PAGE)), f=f, qs=urlencode(f), facets=leads.facets(f.get("city", ""), f.get("area", "")), GMAPS=gmaps.RESULTS,
                  group_qs=urlencode({k: v for k, v in f.items() if k != "grp"}), msg=msg, err=err,
                  STATUSES=leads.STATUSES, WEBSITE_LABELS=leads.WEBSITE_LABELS)
 
@@ -249,6 +251,21 @@ def leads_duplicates():
     return RedirectResponse(f"/leads/db?msg={_q(msg)}", status_code=303)
 
 
+@app.post("/leads/gmaps")
+def leads_gmaps(qs: str = Form("")):
+    """Check the next 20 leads of this view on Google Maps."""
+    from urllib.parse import parse_qsl
+    f, _ = _lead_filters(dict(parse_qsl(qs)))
+    ids = [r["id"] for r in leads.find({**f, "gmaps": "unchecked"}, limit=20)[0]]
+    if not places.has_key():
+        return RedirectResponse(f"/leads/db?{qs}&err={_q(NO_GOOGLE_KEY)}", status_code=303)
+    if not ids:
+        return RedirectResponse(f"/leads/db?{qs}&msg={_q('Every lead in this view was already checked on Google Maps.')}", status_code=303)
+    jobs.submit_task(f"Google Maps check: {len(ids)} leads", lambda log: gmaps.check_many(ids, log), link=f"/leads/db?{qs}")
+    return RedirectResponse(f"/leads/db?{qs}&msg={_q(f'Checking {len(ids)} leads on Google Maps. See Queue for progress, then reload this page.')}",
+                            status_code=303)
+
+
 @app.get("/leads/export.csv")
 def leads_export(request: Request):
     f, _ = _lead_filters(request.query_params)
@@ -275,11 +292,12 @@ def _calls_for_lead(lead) -> list:
 
 
 @app.get("/leads/{lead_id}", response_class=HTMLResponse)
-def lead_page(request: Request, lead_id: str, saved: int = 0):
+def lead_page(request: Request, lead_id: str, saved: int = 0, err: str = ""):
     lead, reviews, found = leads.get(lead_id)
     if lead is None:
         raise HTTPException(404, f"No lead '{lead_id}'")
     return _page(request, "lead.html", "leads_db", lead=lead, reviews=reviews, found=found,
+                 err=err, gm=gmaps.SEEN.get(lead_id), gm_link=gmaps.link(lead), GMAPS=gmaps.RESULTS,
                  why=json.loads(lead["score_why"]), sources=leads.sources(lead_id), hours=json.loads(lead["hours"]), calls=_calls_for_lead(lead),
                  STATUSES=leads.STATUSES, WEBSITE_LABELS=leads.WEBSITE_LABELS, saved=saved)
 
@@ -312,6 +330,20 @@ def lead_whatsapp_check(lead_id: str):
         on, said = "ask", "No photo shows. Ask them on the call."
     leads.update(lead_id, whatsapp=on)
     return {"on": on, "said": said}
+
+
+@app.post("/leads/{lead_id}/gmaps")
+def lead_gmaps(lead_id: str):
+    """Look this shop up on Google Maps: address, rating and reviews."""
+    if leads.get(lead_id)[0] is None:
+        raise HTTPException(404, "No such lead")
+    try:
+        if not places.has_key():
+            raise places.PlacesError(NO_GOOGLE_KEY)
+        gmaps.check(lead_id)
+    except places.PlacesError as e:
+        return RedirectResponse(f"/leads/{lead_id}?err={_q(str(e))}#gmaps", status_code=303)
+    return RedirectResponse(f"/leads/{lead_id}#gmaps", status_code=303)
 
 
 @app.post("/leads/{lead_id}/update")

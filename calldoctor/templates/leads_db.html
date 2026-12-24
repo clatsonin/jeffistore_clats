@@ -29,10 +29,13 @@
   <form class="filters" method="get" action="/leads/db">
     {% if f.grp %}<input type="hidden" name="grp" value="{{ f.grp }}">{% endif %}
     <label class="field grow">Search name, street or pincode<input type="text" name="q" value="{{ f.q }}" placeholder="Anna Nagar, 600017, silk…"></label>
-    <label class="field">City or town<select name="city" onchange="this.form.area.value='';this.form.submit()"><option value="">Any</option>{{ opts(facets.cities, 'city', f.city) }}</select></label>
-    <label class="field">Area<select name="area"><option value="">Any</option>{{ opts(facets.areas, 'area', f.area) }}</select></label>
+    <label class="field">City or town<select name="city" onchange="this.form.area.value='';this.form.street.value='';this.form.submit()"><option value="">Any</option>{{ opts(facets.cities, 'city', f.city) }}</select></label>
+    <label class="field">Area<select name="area" onchange="this.form.street.value='';this.form.submit()"><option value="">Any</option>{{ opts(facets.areas, 'area', f.area) }}</select></label>
+    <label class="field">Street<input type="text" name="street" list="streets" value="{{ f.street }}" placeholder="Any" autocomplete="off" title="Pick from the list or type part of a street name. The list follows the city and area."></label>
+    <datalist id="streets">{% for s in facets.streets %}<option value="{{ s.street }}" label="{{ s.n }} lead{{ 's' if s.n != 1 }}"></option>{% endfor %}</datalist>
     <label class="field">Number<select name="phone">{% for k, v in [('', 'Any'), ('mobile', 'Has a mobile'), ('1', 'Has any phone')] %}<option value="{{ k }}" {{ 'selected' if (f.phone or '') == k }}>{{ v }}</option>{% endfor %}</select></label>
     <label class="field">WhatsApp<select name="whatsapp">{% for k, v in [('', 'Any'), ('yes', 'Has WhatsApp'), ('ask', 'Ask on call'), ('no', 'Not on WhatsApp'), ('unchecked', 'Not checked yet')] %}<option value="{{ k }}" {{ 'selected' if (f.whatsapp or '') == k }}>{{ v }}</option>{% endfor %}</select></label>
+    <label class="field">Google Maps<select name="gmaps"><option value="">Any</option>{% for k, v in GMAPS.items() %}<option value="{{ k }}" {{ 'selected' if f.gmaps == k }}>{{ v }}</option>{% endfor %}<option value="unchecked" {{ 'selected' if f.gmaps == 'unchecked' }}>Not checked yet</option></select></label>
     <label class="field">Website<select name="website_kind">{% for k, v in [('no_own', 'None of their own'), ('none', 'No website at all'), ('social', 'Only a social page'), ('own', 'Has a website'), ('any', 'Any')] %}<option value="{{ k }}" {{ 'selected' if f.website_kind == k }}>{{ v }}</option>{% endfor %}</select></label>
     <label class="field">Status<select name="status"><option value="">Any</option>{% for k, v in STATUSES.items() %}<option value="{{ k }}" {{ 'selected' if f.status == k }}>{{ v }}</option>{% endfor %}</select></label>
     <label class="field">Source<select name="source"><option value="">Any</option>{% for s in facets.sources %}<option value="{{ s.source }}" {{ 'selected' if f.source == s.source }}>{{ {'google': 'Google Maps', 'csv': 'Imported lists', 'overture': 'Overture Maps'}.get(s.source, s.source) }} ({{ s.n }})</option>{% endfor %}</select></label>
@@ -48,6 +51,8 @@
     {% if facets.hidden %}<span class="muted" style="font-size:13px">· {{ facets.hidden }} without a phone or email not shown</span>{% endif %}
     <span style="flex:1"></span>
     <form method="post" action="/leads/duplicates"><button class="btn small" title="Joins leads that have the same phone number">Remove duplicates</button></form>
+    <form method="post" action="/leads/gmaps"><input type="hidden" name="qs" value="{{ qs }}">
+      <button class="btn small" title="Looks up the next 20 unchecked leads in this view on Google Maps. Uses 20 to 40 Google requests and needs a Google key.">Check 20 on Google Maps</button></form>
     <form method="post" action="/leads/notes"><input type="hidden" name="qs" value="{{ qs }}">
       <button class="btn small" title="Claude writes an opening line for the top 20 leads in this view. Uses your Claude Code plan.">Write talking points (top 20)</button></form>
     <a class="btn small" href="/leads/export.csv?{{ qs }}">Export CSV</a>
@@ -56,14 +61,15 @@
     <div class="empty">{% if st.total %}No leads match these filters. <a href="/leads/db">Clear them</a>{% else %}No leads yet. <a href="/leads">Find some</a>{% endif %}</div>
   {% else %}
   <div class="scrollx"><table>
-    <thead><tr><th>Shop</th><th>Category</th><th>Area</th><th>City</th><th>Phone</th><th>Website</th><th>Status</th><th>Score</th></tr></thead>
+    <thead><tr><th>Shop</th><th>Category</th><th>Street and area</th><th>City</th><th>Phone</th><th>Website</th><th>Status</th><th>Score</th></tr></thead>
     <tbody>
     {% for l in rows %}
     <tr>
       <td><a href="/leads/{{ l.id }}">{{ l.name }}</a>{% if l.rating %}<div class="lead-sub"><span class="stars">★ {{ l.rating }}</span> · {{ l.reviews_count }} reviews</div>{% endif %}
         {% if l.ai_point %}<div class="lead-sub" style="color:#d6caff">“{{ l.ai_point|truncate(110) }}”</div>{% endif %}</td>
       <td>{{ l.grp }}{% if l.category and l.category != l.grp %}<div class="lead-sub">{{ l.category }}</div>{% endif %}</td>
-      <td>{{ l.area or '–' }}</td><td>{{ l.city or '–' }}{% if l.pincode %}<div class="lead-sub">{{ l.pincode }}</div>{% endif %}</td>
+      <td>{{ l.street or l.area or '–' }}{% if l.street and l.area %}<div class="lead-sub">{{ l.area }}</div>{% endif %}
+        {% if l.gmaps %}<div class="lead-sub gm-{{ l.gmaps }}">Google Maps: {{ GMAPS[l.gmaps]|lower }}</div>{% endif %}</td><td>{{ l.city or '–' }}{% if l.pincode %}<div class="lead-sub">{{ l.pincode }}</div>{% endif %}</td>
       <td style="white-space:nowrap">{% if l.phone %}<a href="tel:{{ l.phone_intl or l.phone }}">{{ l.phone }}</a>{% else %}<span class="muted">–</span>{% endif %}
         {% if l.dnd_checked %}<div class="lead-sub">DND checked ✓</div>{% endif %}<div>{{ whatsapp(l) }}</div></td>
       <td>{% if l.website_kind == 'none' %}<span class="web-none">No website</span>

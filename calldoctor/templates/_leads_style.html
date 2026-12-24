@@ -40,6 +40,7 @@
   .st-done { color: var(--pass); } .st-failed, .st-stopped { color: var(--high); } .st-running, .st-queued { color: var(--accent); }
   @media (max-width: 700px) { .linkrow { grid-template-columns: auto auto 1fr; } .linkrow > input { grid-column: 1 / -1; } }
   @media (max-width: 1100px) { .two { grid-template-columns: 1fr; } .tiles { grid-template-columns: repeat(2, 1fr); } }
+  .gm-match { color: var(--pass); } .gm-differs { color: var(--medium); } .gm-closed { color: var(--high); }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
   .chip { border: 1px solid var(--line-2); border-radius: 999px; padding: 5px 13px; font-size: 13.5px; color: var(--ink); background: var(--panel); }
   .chip:hover { border-color: var(--accent); text-decoration: none; } .chip.on { background: var(--accent-bg); border-color: var(--accent); font-weight: 600; }

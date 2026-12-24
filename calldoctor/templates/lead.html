@@ -19,6 +19,8 @@
   label.f { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
   .hours { margin: 0; padding-left: 16px; font-size: 13.5px; color: var(--muted); }
   .attrib { font-size: 12px; color: var(--faint); margin-top: 10px; }
+  .gm-match { color: var(--pass); } .gm-differs { color: var(--medium); } .gm-closed { color: var(--high); }
+  .rev .head img { width: 22px; height: 22px; border-radius: 50%; vertical-align: middle; margin-right: 6px; }
   @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
 </style>
 {% endblock %}
@@ -60,6 +62,39 @@
       {% if lead.maps_url %}<div style="margin-top:12px"><a class="btn small" href="{{ lead.maps_url }}" target="_blank" rel="noopener">Open in Google Maps</a></div>{% endif %}
     </div>
 
+    {% if lead.source != 'google' %}
+    <div class="panel" id="gmaps">
+      <h2>Google Maps check {% if lead.gmaps %}<span class="gm-{{ lead.gmaps }}" style="font-size:15px">· {{ GMAPS[lead.gmaps] }}</span>{% endif %}</h2>
+      {% if err %}<div class="warn" style="margin-bottom:12px">{{ err }}</div>{% endif %}
+      {% if gm %}
+        {% for w in gm.why %}<p style="margin:0 0 6px">{{ w }}</p>{% endfor %}
+        {% if gm.place %}{% set p = gm.place %}
+        <dl style="margin-top:8px">
+          <dt>Your address</dt><dd>{{ lead.address or '–' }}</dd>
+          <dt>Google's address</dt><dd>{{ p.address or '–' }}</dd>
+          <dt>Name on Google</dt><dd>{{ p.name }} <span class="muted">· found by {{ gm.how }}</span></dd>
+          <dt>Phone on Google</dt><dd>{{ p.phone_intl or p.phone or 'None' }}</dd>
+          <dt>Website</dt><dd>{% if p.website %}<a href="{{ p.website }}" target="_blank" rel="noopener noreferrer">{{ p.website }}</a>{% else %}None on Google{% endif %}</dd>
+          <dt>Rating</dt><dd>{% if p.rating %}<b style="color:#fdb022">★ {{ p.rating }}</b> from {{ p.reviews_count }} reviews{% else %}No rating yet{% endif %}</dd>
+        </dl>
+        <h3 style="margin:16px 0 2px;font-size:15.5px">Reviews</h3>
+        {% for r in gm.reviews %}
+        <div class="rev">
+          <div class="head">{% if r.photo %}<img src="{{ r.photo }}" alt="" referrerpolicy="no-referrer" loading="lazy">{% endif %}{% if r.author_uri %}<a href="{{ r.author_uri }}" target="_blank" rel="noopener">{{ r.author }}</a>{% else %}{{ r.author }}{% endif %}
+            · <span class="stars">{{ '★' * (r.rating or 0) }}</span> · {{ r.when_text }}</div>
+          <p>{{ r.text or '(rating only)' }}</p>
+        </div>
+        {% else %}<div class="muted">No reviews on Google yet.</div>{% endfor %}
+        <div class="attrib">From Google Maps, {{ gm.at }}. Google picks a few of the most relevant reviews. Google doesn't allow saving these, so they go when the dashboard closes; only the result is kept.</div>
+        {% else %}<p style="margin:0">Google Maps shows no shop with this phone number, or with this name nearby.</p>{% endif %}
+      {% elif lead.gmaps %}<p class="muted" style="margin:0">Checked on {{ lead.gmaps_at[:10] }}. Check again to see the address and reviews: Google doesn't allow saving them.</p>
+      {% else %}<p class="muted" style="margin:0">Compares this address with Google Maps and shows the rating and reviews.</p>{% endif %}
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <form method="post" action="/leads/{{ lead.id }}/gmaps"><button class="btn small" title="Uses 1 or 2 Google requests">{{ 'Check again' if lead.gmaps else 'Check on Google Maps' }}</button></form>
+        <a class="btn small" href="{{ gm_link }}" target="_blank" rel="noopener noreferrer">Open in Google Maps</a></div>
+    </div>
+    {% endif %}
+
     <div class="panel">
       <h2>Sources</h2>
       {% for s in sources %}
@@ -71,7 +106,7 @@
       {% else %}<div class="muted">No source recorded.</div>{% endfor %}
     </div>
 
-    <div class="panel">
+    {% if reviews or lead.source == 'google' %}<div class="panel">
       <h2>Reviews {% if reviews %}<span class="muted" style="font-weight:400;font-size:14px">· latest {{ reviews|length }} Google shows</span>{% endif %}</h2>
       {% for r in reviews %}
       <div class="rev">
@@ -81,7 +116,7 @@
       </div>
       {% else %}<div class="muted">No reviews stored.</div>{% endfor %}
       {% if reviews %}<div class="attrib">Reviews from Google Maps.</div>{% endif %}
-    </div>
+    </div>{% endif %}
   </div>
 
   <div>

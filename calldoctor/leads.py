@@ -36,7 +36,7 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
 
-from . import jobs, places, store
+from . import jobs, places, store, streets
 
 STATUSES = {"new": "New", "to_call": "To call", "called": "Called", "interested": "Interested",
             "not_interested": "Not interested", "do_not_call": "Do not call"}
@@ -74,6 +74,10 @@ CREATE TABLE IF NOT EXISTS leads (
     grp           TEXT NOT NULL DEFAULT '',  -- the team's category (GROUPS)
     d10           TEXT NOT NULL DEFAULT '',  -- the phone's last 10 digits; mobiles start with 6-9
     whatsapp      TEXT NOT NULL DEFAULT '',  -- yes | no | ask (no photo shows: ask on the call); '' = not checked
+    street        TEXT NOT NULL DEFAULT '',  -- read from the address (streets.py)
+    gmaps         TEXT NOT NULL DEFAULT '',  -- the Google Maps check: match | differs | missing | closed (gmaps.py)
+    gmaps_id      TEXT NOT NULL DEFAULT '',  -- the place ID it matched, the one detail Google lets us keep
+    gmaps_at      TEXT NOT NULL DEFAULT '',
     category      TEXT NOT NULL DEFAULT '',  -- Google's main type, e.g. "Clothing store"
     types         TEXT NOT NULL DEFAULT '[]',
     address       TEXT NOT NULL DEFAULT '',
@@ -135,6 +139,11 @@ def connect():
     if "email" not in {r[1] for r in con.execute("PRAGMA table_info(leads)")}:      # lists made before other websites
         con.execute("ALTER TABLE leads ADD COLUMN email TEXT NOT NULL DEFAULT ''")
         con.execute("INSERT OR IGNORE INTO lead_sources SELECT id, source, maps_url, searched_as, '{}', fetched_at FROM leads")
+    if "street" not in {r[1] for r in con.execute("PRAGMA table_info(leads)")}:
+        for col in ("street", "gmaps", "gmaps_id", "gmaps_at"):
+            con.execute(f"ALTER TABLE leads ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+        con.executemany("UPDATE leads SET street = ? WHERE id = ?",
+                        [(streets.street_of(r["address"]), r["id"]) for r in con.execute("SELECT id, address FROM leads").fetchall()])
     if "grp" not in {r[1] for r in con.execute("PRAGMA table_info(leads)")}:
         con.execute("ALTER TABLE leads ADD COLUMN grp TEXT NOT NULL DEFAULT ''")
         con.execute("ALTER TABLE leads ADD COLUMN d10 TEXT NOT NULL DEFAULT ''")
@@ -299,7 +308,8 @@ def _twin(con, phone: str):
 
 def _index(con, lead_id: str) -> None:
     row = con.execute("SELECT name, category, area, city, address, pincode, phone FROM leads WHERE id = ?", (lead_id,)).fetchone()
-    con.execute("UPDATE leads SET grp = ?, d10 = ? WHERE id = ?", (group_of(row["category"], row["name"]), digits(row["phone"]), lead_id))
+    con.execute("UPDATE leads SET grp = ?, d10 = ?, street = ? WHERE id = ?",
+                (group_of(row["category"], row["name"]), digits(row["phone"]), streets.street_of(row["address"]), lead_id))
     text = " ".join(r[0] or "" for r in con.execute("SELECT text FROM lead_reviews WHERE lead_id = ?", (lead_id,)))
     con.execute("DELETE FROM leads_fts WHERE lead_id = ?", (lead_id,))
     con.execute("INSERT INTO leads_fts VALUES (?,?,?,?,?)", (lead_id, row["name"], row["category"],
@@ -483,6 +493,12 @@ def _where(f: dict) -> tuple[str, list]:
         sql.append("whatsapp = ?"); args.append(f["whatsapp"])
     elif f.get("whatsapp") == "unchecked":
         sql.append(f"whatsapp = '' AND length(d10) = 10 AND {MOBILE}")
+    if words := streets.spelled_out(f.get("street", "")):
+        sql.append("instr(lower(street), ?)"); args.append(words.lower())
+    if f.get("gmaps") == "unchecked":
+        sql.append("gmaps = '' AND source != 'google'")
+    elif f.get("gmaps"):
+        sql.append("gmaps = ?"); args.append(f["gmaps"])
     if f.get("open", True):
         sql.append("business_status IN ('', 'OPERATIONAL')")
     if f.get("min_rating"):
@@ -502,9 +518,12 @@ def find(f: dict, limit: int = 50, offset: int = 0) -> tuple[list, int]:
     return rows, total
 
 
-def facets(city: str = "") -> dict:
-    """Choices for the filters. With a city, the areas are only that city's."""
+def facets(city: str = "", area: str = "") -> dict:
+    """Choices for the filters. With a city, the areas are only that city's; the streets follow both."""
     with connect() as con:
+        roads = con.execute(f"SELECT street, COUNT(*) n FROM leads WHERE expired = 0 AND {CONTACT} AND street != '' "
+                            "AND (? = '' OR city = ?) AND (? = '' OR area = ?) GROUP BY street COLLATE NOCASE ORDER BY n DESC, street",
+                            (city, city, area, area)).fetchall()
         areas = con.execute(f"SELECT area, COUNT(*) n FROM leads WHERE expired = 0 AND {CONTACT} AND area != '' AND (? = '' OR city = ?) "
                             "GROUP BY area ORDER BY n DESC LIMIT 200", (city, city)).fetchall()
         groups = con.execute(f"SELECT grp, COUNT(*) n, SUM(website_kind != 'own' AND length(d10) = 10 AND {MOBILE}) ready "
@@ -519,7 +538,7 @@ def facets(city: str = "") -> dict:
         expired = con.execute("SELECT COUNT(*) FROM leads WHERE expired = 1").fetchone()[0]
         srcs = con.execute(f"SELECT source, COUNT(*) n FROM lead_sources WHERE lead_id IN (SELECT id FROM leads WHERE expired = 0 AND {CONTACT}) "
                            "GROUP BY source ORDER BY n DESC").fetchall()
-    return {"areas": areas, "groups": groups, "states": q("state"), "sources": srcs, "cities": q("city"), "categories": q("category"), "stats": dict(st), "expired": expired, "hidden": hidden}
+    return {"streets": roads, "areas": areas, "groups": groups, "states": q("state"), "sources": srcs, "cities": q("city"), "categories": q("category"), "stats": dict(st), "expired": expired, "hidden": hidden}
 
 
 def get(lead_id: str):
@@ -529,6 +548,11 @@ def get(lead_id: str):
         found = con.execute("SELECT s.* FROM lead_searches s JOIN lead_found f ON f.search_id = s.id "
                             "WHERE f.lead_id = ? ORDER BY s.id DESC", (lead_id,)).fetchall()
     return lead, revs, found
+
+
+def save_gmaps(lead_id: str, result: str, place_id: str) -> None:
+    with connect() as con:
+        con.execute("UPDATE leads SET gmaps = ?, gmaps_id = ?, gmaps_at = ? WHERE id = ?", (result, place_id, _now(), lead_id))
 
 
 def update(lead_id: str, status: str | None = None, dnd_checked: bool | None = None, notes: str | None = None,
@@ -548,8 +572,8 @@ def update(lead_id: str, status: str | None = None, dnd_checked: bool | None = N
             con.execute(f"UPDATE leads SET {', '.join(k + ' = ?' for k in f)} WHERE id = ?", [*f.values(), lead_id])
 
 
-EXPORT_COLS = ["id", "source", "name", "phone_intl", "phone", "email", "grp", "category", "area", "city", "state", "pincode", "address",
-               "website", "website_kind", "rating", "reviews_count", "score", "status", "dnd_checked", "whatsapp",
+EXPORT_COLS = ["id", "source", "name", "phone_intl", "phone", "email", "grp", "category", "street", "area", "city", "state", "pincode", "address",
+               "website", "website_kind", "rating", "reviews_count", "score", "status", "dnd_checked", "whatsapp", "gmaps",
                "ai_point", "maps_url"]
 
 
@@ -674,6 +698,8 @@ def _join(con, keep: str, extra) -> None:
     con.execute("UPDATE leads SET dnd_checked = MAX(dnd_checked, ?), notes = TRIM(notes || char(10) || ?, char(10)), "
                 "first_seen = MIN(first_seen, ?), whatsapp = CASE WHEN whatsapp IN ('', 'ask') AND ? != '' THEN ? ELSE whatsapp END WHERE id = ?",
                 (extra["dnd_checked"], extra["notes"], extra["first_seen"], extra["whatsapp"], extra["whatsapp"], keep))
+    con.execute("UPDATE leads SET gmaps = ?, gmaps_id = ?, gmaps_at = ? WHERE id = ? AND gmaps = ''",
+                (extra["gmaps"], extra["gmaps_id"], extra["gmaps_at"], keep))
     if not con.execute("SELECT 1 FROM lead_reviews WHERE lead_id = ?", (keep,)).fetchone():
         con.execute("UPDATE lead_reviews SET lead_id = ? WHERE lead_id = ?", (keep, extra["id"]))
     for table in ("lead_sources", "lead_found"):
